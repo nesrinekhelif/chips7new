@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { route } from "@/lib/api";
+import { DEVIS } from "@/lib/devis";
+import { creerNouvelleVersion } from "@/lib/devis-serveur";
 import { chargerDossier } from "@/lib/dossier";
 import { recalculerCommandes } from "@/lib/finances";
 import {
@@ -13,7 +15,7 @@ import {
   type Saisie,
 } from "@/lib/workflow";
 
-// Actions de la procédure (lib/workflow) : seul chemin pour faire avancer une commande.
+// Actions de la procédure (lib/workflow) : seul chemin pour faire avancer une commande (et son devis).
 
 export const GET = route<{ id: string }>(async ({ id, droits }) => {
   const charge = await chargerDossier(id);
@@ -47,7 +49,7 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
 
   const charge = await chargerDossier(id);
   if (!charge) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
-  const { commande, dossier } = charge;
+  const { commande, devis, dossier } = charge;
 
   const { roles, estAdmin, nom } = droits;
   if (!peutAgir(action, roles, estAdmin)) {
@@ -62,28 +64,22 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
     return NextResponse.json({ error: controle.erreurs.join(" · "), erreurs: controle.erreurs }, { status: 400 });
   }
 
-  // La référence attribuée par le service technique doit être unique
-  if (action.id === "definir_reference") {
-    const reference = String(saisie.reference).trim();
-    const doublon = await db.commande.findFirst({
-      where: { codeFichier: { equals: reference, mode: "insensitive" }, id: { not: id } },
-      select: { numeroCommande: true },
-    });
-    if (doublon) {
-      return NextResponse.json(
-        { error: `Référence déjà utilisée par la commande ${doublon.numeroCommande}` },
-        { status: 409 }
-      );
-    }
-  }
-
   const ctx = { maintenant: new Date(), par: nom };
   const effets = action.effets?.(dossier, saisie, ctx) ?? {};
   const nouveauStatut = statutCible(action, saisie) ?? commande.statut;
+  // Effets sur le devis courant (sans devis : commande ancienne, seuls les effets commande s'appliquent)
+  const effetsDevis: Record<string, unknown> = devis ? (action.effetsDevis?.(dossier, saisie, ctx) ?? {}) : {};
+  if (devis && action.nouvelleVersionDevis) effetsDevis.statut = DEVIS.REMPLACE;
 
-  await db.$transaction([
-    db.commande.update({ where: { id }, data: { ...effets, statut: nouveauStatut } }),
-    db.historiqueStatut.create({
+  await db.$transaction(async (tx) => {
+    await tx.commande.update({ where: { id }, data: { ...effets, statut: nouveauStatut } });
+    if (devis && Object.keys(effetsDevis).length > 0) {
+      await tx.devis.update({ where: { id: devis.id }, data: effetsDevis });
+    }
+    if (devis && action.nouvelleVersionDevis) {
+      await creerNouvelleVersion(tx, devis.id, commande.numeroCommande);
+    }
+    await tx.historiqueStatut.create({
       data: {
         commandeId: id,
         ancienStatut: commande.statut,
@@ -92,8 +88,8 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
         par: nom,
         commentaire: action.commentaire?.(dossier, saisie) ?? action.label,
       },
-    }),
-  ]);
+    });
+  });
 
   // Le montant a pu changer (validation du devis) : recalculer versé / reste à payer
   if ("prixChip7" in effets) await recalculerCommandes([id]);

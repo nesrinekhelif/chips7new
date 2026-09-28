@@ -13,6 +13,7 @@ import {
   type Dossier,
   type Saisie,
 } from "./workflow";
+import { DEVIS } from "./devis";
 
 const T = new Date("2026-09-26T10:00:00Z");
 
@@ -27,6 +28,9 @@ function dossier(p: Partial<Dossier> = {}): Dossier {
     reste: 0,
     reference: null,
     nbFichiers: 0,
+    devisStatut: null,
+    devisMontant: 0,
+    devisNbLignes: 0,
     ...p,
   };
 }
@@ -37,20 +41,28 @@ function action(id: string) {
   return a;
 }
 
-/** Applique une action comme le fait l'API : statut + effets. */
+/** Applique une action comme le fait l'API : statut + effets commande + effets devis. */
 function appliquer(d: Dossier, id: string, s: Saisie = {}): Dossier {
   const a = action(id);
   const r = verifier(a, d, s);
   expect(r.erreurs).toEqual([]);
-  const effets = a.effets?.(d, s, { maintenant: T, par: "test" }) ?? {};
+  const ctx = { maintenant: T, par: "test" };
+  const effets = a.effets?.(d, s, ctx) ?? {};
+  const effetsDevis = a.effetsDevis?.(d, s, ctx) ?? {};
   const suivant: Dossier = { ...d, statut: statutCible(a, s) ?? d.statut };
   for (const [k, v] of Object.entries(effets)) {
     if (k === "prixChip7") suivant.prix = Number(v);
-    else if (k === "codeFichier") suivant.reference = v as string;
     else (suivant as unknown as Record<string, unknown>)[k] = v;
   }
+  if (typeof effetsDevis.statut === "string") suivant.devisStatut = effetsDevis.statut;
+  // Nouvelle version : copie (mêmes lignes et montant) au statut Brouillon
+  if (a.nouvelleVersionDevis) suivant.devisStatut = DEVIS.BROUILLON;
   return suivant;
 }
+
+/** Dossier « Reçue » avec un devis brouillon prêt à soumettre. */
+const avecDevis = (p: Partial<Dossier> = {}) =>
+  dossier({ devisStatut: DEVIS.BROUILLON, devisMontant: 3500, devisNbLignes: 2, devisDelaiProductionJ: 5, ...p });
 
 describe("définition des actions", () => {
   it("chaque action a des identifiants uniques et au moins un rôle", () => {
@@ -62,17 +74,23 @@ describe("définition des actions", () => {
 
 describe("parcours complet — cas A, retrait client", () => {
   it("va de la réception à la clôture", () => {
-    let d = dossier();
+    let d = avecDevis();
     expect(etapeCourante(d)).toBe(1);
     d = appliquer(d, "accuser_reception", { canal: "WhatsApp" });
     expect(etapeCourante(d)).toBe(2);
-    d = appliquer(d, "valider_devis", { montant: 3500 });
+    d = appliquer(d, "soumettre_devis");
+    expect(d.devisStatut).toBe(DEVIS.SOUMIS);
+    expect(etapeCourante(d)).toBe(2);
+    d = appliquer(d, "valider_devis");
+    expect(d.devisStatut).toBe(DEVIS.VALIDE);
     expect(d.prix).toBe(3500);
+    expect(etapeCourante(d)).toBe(3);
     d = appliquer(d, "envoyer_devis", { canal: "Email" });
     expect(d.statut).toBe(STATUTS.DEVIS_ENVOYE);
+    expect(d.devisStatut).toBe(DEVIS.ENVOYE);
     d = appliquer(d, "confirmer", { preuve: "Accord WhatsApp du 26/09" });
     expect(d.statut).toBe(STATUTS.CONFIRMEE);
-    d = appliquer(d, "definir_reference", { reference: "F-1024" });
+    expect(d.devisStatut).toBe(DEVIS.ACCEPTE);
     d = { ...d, nbFichiers: 1 };
     d = appliquer(d, "valider_trace");
     d = appliquer(d, "lancer_production");
@@ -98,17 +116,24 @@ describe("conditions bloquantes", () => {
     expect(r.erreurs.join()).toContain("Devis validé par le gérant");
   });
 
-  it("interdit de lancer la production sans référence ni tracé validé", () => {
+  it("interdit d'envoyer tant que le devis n'est pas au statut « Validé »", () => {
+    const d = avecDevis({ devisStatut: DEVIS.SOUMIS, devisValideLe: T, prix: 3500 });
+    expect(verifier(action("envoyer_devis"), d, { canal: "Email" }).ok).toBe(false);
+    expect(verifier(action("envoyer_devis"), { ...d, devisStatut: DEVIS.VALIDE }, { canal: "Email" }).ok).toBe(true);
+  });
+
+  it("interdit de lancer la production sans tracé validé (plus de référence exigée)", () => {
     const r = verifier(action("lancer_production"), dossier({ statut: STATUTS.CONFIRMEE }), {});
     expect(r.ok).toBe(false);
-    expect(r.erreurs).toHaveLength(2);
+    expect(r.erreurs).toHaveLength(1);
+    const d = dossier({ statut: STATUTS.CONFIRMEE, traceValideLe: T });
+    expect(verifier(action("lancer_production"), d, {}).ok).toBe(true);
   });
 
   it("cas B : exige la validation du tracé converti par le client", () => {
     const d = dossier({
       statut: STATUTS.CONFIRMEE,
       typeEntree: CAS_B,
-      reference: "F-1",
       traceValideLe: T,
     });
     expect(verifier(action("lancer_production"), d, {}).ok).toBe(false);
@@ -139,7 +164,6 @@ describe("conditions bloquantes", () => {
     const d = dossier({
       statut: STATUTS.LIVREE,
       blSigneLe: T,
-      reference: "F-1",
       nbFichiers: 1,
       reste: 1200,
     });
@@ -162,15 +186,96 @@ describe("conditions bloquantes", () => {
   });
 });
 
+describe("devis", () => {
+  const ctx = { maintenant: T, par: "g" };
+
+  it("pas encore de devis : aucune action de devis proposée", () => {
+    const ids = actionsDisponibles(dossier()).map((a) => a.id);
+    expect(ids).not.toContain("soumettre_devis");
+    expect(ids).not.toContain("valider_devis");
+  });
+
+  it("soumission : client, au moins une ligne et montant > 0", () => {
+    const r = verifier(action("soumettre_devis"), avecDevis({ clientId: null, devisNbLignes: 0, devisMontant: 0 }), {});
+    expect(r.erreurs).toHaveLength(3);
+    expect(verifier(action("soumettre_devis"), avecDevis(), {}).ok).toBe(true);
+  });
+
+  it("brouillon : soumettre ; soumis : valider ou ajuster (gérant)", () => {
+    const brouillon = actionsDisponibles(avecDevis()).map((a) => a.id);
+    expect(brouillon).toContain("soumettre_devis");
+    expect(brouillon).not.toContain("valider_devis");
+    const soumis = actionsDisponibles(avecDevis({ devisStatut: DEVIS.SOUMIS })).map((a) => a.id);
+    expect(soumis).toEqual(expect.arrayContaining(["valider_devis", "ajuster_devis"]));
+    expect(soumis).not.toContain("soumettre_devis");
+    expect(peutAgir(action("soumettre_devis"), ["technique"], false)).toBe(true);
+    expect(peutAgir(action("ajuster_devis"), ["technique"], false)).toBe(false);
+  });
+
+  it("ajustement : le devis repart en brouillon avec le motif", () => {
+    const d = avecDevis({ devisStatut: DEVIS.SOUMIS });
+    const a = action("ajuster_devis");
+    expect(verifier(a, d, {}).ok).toBe(false);
+    expect(a.effetsDevis?.(d, { motif: "Coefficient" }, ctx)).toEqual({
+      statut: DEVIS.BROUILLON,
+      motifAjustement: "Coefficient",
+    });
+    expect(appliquer(d, "ajuster_devis", { motif: "Coefficient" }).devisStatut).toBe(DEVIS.BROUILLON);
+  });
+
+  it("validation : le montant et le délai viennent du devis, plus de saisie", () => {
+    const a = action("valider_devis");
+    expect(a.champs ?? []).toHaveLength(0);
+    expect(a.effets?.(avecDevis({ devisStatut: DEVIS.SOUMIS }), {}, ctx)).toEqual({
+      prixChip7: 3500,
+      delaiProductionJ: 5,
+      devisValideLe: T,
+      devisValidePar: "g",
+    });
+    expect(a.effetsDevis?.(avecDevis(), {}, ctx)).toEqual({ statut: DEVIS.VALIDE, dateValidationGerant: T, validePar: "g" });
+  });
+
+  it("cas B non converti : devis soumis comme estimation préliminaire", () => {
+    const a = action("soumettre_devis");
+    expect(a.effetsDevis?.(avecDevis({ typeEntree: CAS_B }), {}, ctx)).toMatchObject({ estimationPreliminaire: true });
+    expect(a.effetsDevis?.(avecDevis({ typeEntree: CAS_B, traceValideLe: T }), {}, ctx)).toMatchObject({
+      estimationPreliminaire: false,
+    });
+    expect(a.effetsDevis?.(avecDevis(), {}, ctx)).toMatchObject({ estimationPreliminaire: false });
+  });
+
+  it("cas B : la conversion du tracé est possible dès la réception", () => {
+    const b = avecDevis({ typeEntree: CAS_B, nbFichiers: 1 });
+    expect(actionsDisponibles(b).map((a) => a.id)).toContain("valider_trace");
+    expect(appliquer(b, "valider_trace").traceValideLe).toBe(T);
+    expect(actionsDisponibles(b).map((a) => a.id)).not.toContain("valider_trace_client");
+    // Cas A : le tracé se valide après confirmation seulement
+    expect(actionsDisponibles(avecDevis({ nbFichiers: 1 })).map((a) => a.id)).not.toContain("valider_trace");
+  });
+
+  it("la référence technique n'est plus une action de la procédure", () => {
+    expect(getAction("definir_reference")).toBeUndefined();
+  });
+});
+
 describe("branches retour", () => {
-  it("négociation : retour à « Reçue » avec devis à revalider", () => {
+  it("négociation : retour à « Reçue », nouvelle version du devis à revalider", () => {
+    expect(action("negocier").nouvelleVersionDevis).toBe(true);
     const d = appliquer(
-      dossier({ statut: STATUTS.DEVIS_ENVOYE, devisValideLe: T, prix: 100 }),
+      avecDevis({ statut: STATUTS.DEVIS_ENVOYE, devisStatut: DEVIS.ENVOYE, devisValideLe: T, prix: 100 }),
       "negocier",
       { motif: "Prix trop élevé" }
     );
     expect(d.statut).toBe(STATUTS.RECUE);
     expect(d.devisValideLe).toBeNull();
+    expect(d.devisStatut).toBe(DEVIS.BROUILLON);
+    expect(etapeCourante({ ...d, accuseEnvoyeLe: T })).toBe(2);
+    expect(actionsDisponibles(d).map((a) => a.id)).toContain("soumettre_devis");
+  });
+
+  it("refus du client : devis refusé", () => {
+    const r = action("refuser").effetsDevis?.(dossier(), { motif: "x" }, { maintenant: T, par: "a" });
+    expect(r).toEqual({ statut: DEVIS.REFUSE, dateRefus: T });
   });
 
   it("échec de livraison : retour à « BL émis »", () => {
@@ -216,5 +321,23 @@ describe("STATUTS_DUS", () => {
     expect(STATUTS_DUS).not.toContain(STATUTS.RECUE);
     expect(STATUTS_DUS).not.toContain(STATUTS.DEVIS_ENVOYE);
     expect(STATUTS_DUS).not.toContain(STATUTS.ANNULEE);
+  });
+});
+
+describe("annulation par le gérant", () => {
+  const ctx = { maintenant: T, par: "test" };
+
+  it("passe un devis non accepté à Refusé", () => {
+    for (const statut of [DEVIS.BROUILLON, DEVIS.SOUMIS, DEVIS.VALIDE, DEVIS.ENVOYE]) {
+      expect(action("annuler").effetsDevis!(avecDevis({ devisStatut: statut }), { motif: "x" }, ctx)).toEqual({
+        statut: DEVIS.REFUSE,
+        dateRefus: T,
+      });
+    }
+  });
+
+  it("laisse un devis accepté tel quel (commande annulée en production)", () => {
+    const d = avecDevis({ statut: STATUTS.EN_PRODUCTION, devisStatut: DEVIS.ACCEPTE });
+    expect(action("annuler").effetsDevis!(d, { motif: "x" }, ctx)).toEqual({});
   });
 });

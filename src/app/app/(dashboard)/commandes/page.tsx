@@ -179,7 +179,7 @@ export default function CommandesPage() {
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="Rechercher par n°, fichier, client…"
+              placeholder="Rechercher par n° commande, code fichier, fichier, client…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-10"
@@ -206,7 +206,7 @@ export default function CommandesPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Référence</TableHead>
+                <TableHead>N° commande</TableHead>
                 <TableHead>Fichier</TableHead>
                 <TableHead>Client</TableHead>
                 <TableHead>Date</TableHead>
@@ -235,10 +235,10 @@ export default function CommandesPage() {
                   <TableRow key={cmd.id}>
                     <TableCell className="font-mono text-xs font-medium">
                       <Link href={`/app/commandes/${cmd.id}`} className="text-primary hover:underline">
-                        {cmd.code_fichier || cmd.numero_commande}
+                        {cmd.numero_commande}
                       </Link>
                       {cmd.code_fichier && (
-                        <p className="text-[10px] text-muted-foreground">{cmd.numero_commande}</p>
+                        <p className="text-[10px] text-muted-foreground" title="Code fichier">{cmd.code_fichier}</p>
                       )}
                     </TableCell>
                     <TableCell className="max-w-[200px] truncate" title={cmd.nom_fichier}>

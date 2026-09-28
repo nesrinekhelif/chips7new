@@ -119,8 +119,13 @@ export default function KanbanPage() {
                               href={`/app/commandes/${cmd.id}`}
                               className="font-mono text-xs font-medium text-primary hover:underline"
                             >
-                              {cmd.code_fichier || cmd.numero_commande}
+                              {cmd.numero_commande}
                             </Link>
+                            {cmd.code_fichier && (
+                              <span className="ml-1.5 font-mono text-[10px] text-muted-foreground" title="Code fichier">
+                                {cmd.code_fichier}
+                              </span>
+                            )}
                             <p className="mt-0.5 truncate text-sm">{cmd.nom_fichier}</p>
                             <p className="text-xs text-muted-foreground">{cmd.client_nom || "—"}</p>
                           </div>

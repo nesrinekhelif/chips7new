@@ -91,7 +91,7 @@ model Commande {
   canalDevis           String?           @map("canal_devis")
   dateConfirmation     DateTime?         @map("date_confirmation")
   preuveConfirmation   String?           @map("preuve_confirmation")
-  // Étape 5 — service technique (la référence commande = code_fichier, attribuée par le technique)
+  // Étape 5 — service technique (code_fichier : code fichier historique de l'import Excel, facultatif)
   traceValideLe        DateTime?         @map("trace_valide_le")
   traceValidePar       String?           @map("trace_valide_par")
   traceValideClientLe  DateTime?         @map("trace_valide_client_le")
@@ -118,7 +118,7 @@ model Commande {
   updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at")
 
   client               Client?           @relation(fields: [clientId], references: [id])
-  devisOrigine         Devis?
+  devis                Devis[]           // versions successives (v1, v2 après négociation…)
   historiqueStatuts    HistoriqueStatut[]
   tachesSuivi          TacheSuivi[]
   fichiers             CommandeFichier[]
@@ -131,20 +131,33 @@ model Commande {
 }
 
 // ─────────────────────────── Devis ───────────────────────────
+// Un devis = une version rattachée à une commande (DEV 01545/26, puis DEV 01545/26 v2…).
+// Statuts et calculs : src/lib/devis.ts. Il avance avec les actions de la procédure (lib/workflow).
 
 model Devis {
   id                   Int               @id @default(autoincrement())
-  commandeId           Int?              @unique @map("commande_id")
+  commandeId           Int?              @map("commande_id") // null : ancien devis archivé sans commande
+  version              Int               @default(1)
   numeroDevis          String            @unique @map("numero_devis")
-  montant              Decimal           @db.Decimal(14, 2)
-  statut               String            @default("En attente")
+  montant              Decimal           @db.Decimal(14, 2) // montant dû : TTC si avec facture, sinon HT
+  statut               String            @default("Brouillon") // Brouillon | Soumis | Validé | Envoyé | Accepté | Refusé | Remplacé
+  montantHt            Decimal           @default(0) @map("montant_ht") @db.Decimal(14, 2)
+  tauxTva              Float             @default(0) @map("taux_tva") // 0 sans facture
+  montantTva           Decimal           @default(0) @map("montant_tva") @db.Decimal(14, 2)
+  montantTtc           Decimal           @default(0) @map("montant_ttc") @db.Decimal(14, 2)
+  delaiProductionJ     Int?              @map("delai_production_j")
+  validiteJ            Int               @default(30) @map("validite_j")
+  acomptePct           Float             @default(0) @map("acompte_pct")
+  conditionsPaiement   String?           @map("conditions_paiement")
+  estimationPreliminaire Boolean         @default(false) @map("estimation_preliminaire") // cas B : tracé pas encore converti
+  proposePar           String?           @map("propose_par")
+  proposeLe            DateTime?         @map("propose_le")
+  validePar            String?           @map("valide_par")
+  motifAjustement      String?           @map("motif_ajustement")
   dateEmission         DateTime?         @map("date_emission")
   dateValidationGerant DateTime?         @map("date_validation_gerant")
-  dateReceptionClient  DateTime?         @map("date_reception_client")
-  dateValidationClient DateTime?         @map("date_validation_client")
-  datePaiement         DateTime?         @map("date_paiement")
-  modePaiement         String?           @map("mode_paiement")
-  montantPaye          Decimal           @default(0) @map("montant_paye") @db.Decimal(14, 2)
+  dateReceptionClient  DateTime?         @map("date_reception_client") // date d'envoi au client
+  dateValidationClient DateTime?         @map("date_validation_client") // acceptation par le client
   notes                String?
   clientId             Int?              @map("client_id")
   nomFichier           String?           @map("nom_fichier")
@@ -153,18 +166,23 @@ model Devis {
   longueurMm           Float?            @map("longueur_mm")
   largeurMm            Float?            @map("largeur_mm")
   surfaceM2            Float?            @map("surface_m2")
-  prixChip7            Decimal           @default(0) @map("prix_chip7") @db.Decimal(14, 2)
-  coefficient          Float             @default(1)
-  prixVente            Decimal           @default(0) @map("prix_vente") @db.Decimal(14, 2)
-  dateConversion       DateTime?         @map("date_conversion")
+  coefficient          Float             @default(1) // pré-rempli depuis client.coefficientMarge
   dateRefus            DateTime?         @map("date_refus")
   createdAt            DateTime          @default(now()) @map("created_at")
+  // Champs historiques (anciens devis sans commande) : plus écrits
+  datePaiement         DateTime?         @map("date_paiement")
+  modePaiement         String?           @map("mode_paiement")
+  montantPaye          Decimal           @default(0) @map("montant_paye") @db.Decimal(14, 2)
+  prixChip7            Decimal           @default(0) @map("prix_chip7") @db.Decimal(14, 2)
+  prixVente            Decimal           @default(0) @map("prix_vente") @db.Decimal(14, 2)
+  dateConversion       DateTime?         @map("date_conversion")
 
   commande             Commande?         @relation(fields: [commandeId], references: [id])
   client               Client?           @relation(fields: [clientId], references: [id])
   lignes               DevisLigne[]
   mouvements           ArticleMouvement[]
 
+  @@unique([commandeId, version])
   @@map("devis")
 }
 
@@ -376,6 +394,7 @@ model Parametres {
   tauxTva           Float    @default(19) @map("taux_tva") // appliqué seulement aux commandes avec facture
   validiteDevisJ    Int      @default(30) @map("validite_devis_j")
   delaiEnvoiDevisH  Int      @default(24) @map("delai_envoi_devis_h")
+  acomptePctDefaut  Float    @default(0) @map("acompte_pct_defaut") // acompte proposé sur un nouveau devis
   raisonSociale     String   @default("CHIP7 SYSTEMS") @map("raison_sociale")
   adresse           String?
   telephone         String?

@@ -383,7 +383,7 @@ export async function buildContext(): Promise<AnalyseContext> {
       where: {
         statut: { notIn: STATUTS_SORTIS },
         prixChip7: { gt: 0 },
-        devisOrigine: { is: null },
+        devis: { none: {} },
       },
     }),
     enCours: await db.commande.count({

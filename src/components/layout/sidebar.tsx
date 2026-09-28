@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { useSession } from "next-auth/react";
 import {
   LayoutDashboard,
   Package,
@@ -18,10 +19,21 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Scissors,
+  Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-const navItems = [
+type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  /** Réservé aux administrateurs. */
+  adminOnly?: boolean;
+  /** Réservé à ces rôles métier (un administrateur voit toujours l'entrée). */
+  roles?: string[];
+};
+
+const navItems: NavItem[] = [
   { href: "/app", label: "Tableau de bord", icon: LayoutDashboard },
   { href: "/app/commandes", label: "Commandes", icon: Package },
   { href: "/app/kanban", label: "Pipeline", icon: KanbanSquare },
@@ -32,12 +44,22 @@ const navItems = [
   { href: "/app/analyse", label: "Business Analyse", icon: BarChart3 },
   { href: "/app/import", label: "Mise à jour", icon: Upload },
   { href: "/app/processus", label: "Processus", icon: BookOpen },
+  { href: "/app/parametres", label: "Paramètres", icon: Settings, roles: ["gerant"] },
   { href: "/app/utilisateurs", label: "Utilisateurs", icon: UserCog, adminOnly: true },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+  const { data: session } = useSession();
+  const user = (session?.user ?? {}) as { role?: string; roles?: string[] };
+  const estAdmin = user.role === "admin";
+  const roles = Array.isArray(user.roles) ? user.roles : [];
+  const visibles = navItems.filter(
+    (item) =>
+      estAdmin ||
+      (!item.adminOnly && (!item.roles || item.roles.some((r) => roles.includes(r))))
+  );
 
   return (
     <>
@@ -71,7 +93,7 @@ export function Sidebar() {
 
         {/* Nav */}
         <nav className="scrollbar-thin flex-1 overflow-y-auto py-3">
-          {navItems.map((item) => {
+          {visibles.map((item) => {
             const active =
               item.href === "/app"
                 ? pathname === "/app"

@@ -22,6 +22,7 @@ import {
 } from "@/lib/utils";
 import { CAS_B } from "@/lib/workflow";
 import { ProcedurePanel } from "@/components/commandes/procedure-panel";
+import { DevisPanel } from "@/components/commandes/devis-panel";
 import { useToast } from "@/components/ui/toast";
 
 interface CommandeDetail {
@@ -115,6 +116,8 @@ export default function CommandeDetailPage() {
   const [showPaiement, setShowPaiement] = useState(false);
   // Incrémenté après un dépôt / une suppression de fichier : les conditions de la procédure en dépendent
   const [version, setVersion] = useState(0);
+  // Incrémenté après une action de procédure : la section Devis se recharge (statut, versions…)
+  const [devisRefresh, setDevisRefresh] = useState(0);
 
   const load = useCallback(async () => {
     const [cmdRes, fichRes] = await Promise.all([
@@ -237,11 +240,15 @@ export default function CommandeDetailPage() {
           </Button>
           <div>
             <h1 className="text-2xl font-bold tracking-tight font-mono">
-              {commande.code_fichier || commande.numero_commande}
+              {commande.numero_commande}
             </h1>
             <p className="text-sm text-muted-foreground">
-              {commande.code_fichier ? `${commande.numero_commande} · ` : "Référence technique à attribuer · "}
               {commande.client_nom || "Sans client"} - {formatDate(commande.date_commande)}
+              {commande.code_fichier && (
+                <>
+                  {" · "}Code fichier <span className="font-mono">{commande.code_fichier}</span>
+                </>
+              )}
             </p>
             <div className="mt-1 flex flex-wrap gap-1.5">
               <Badge variant={commande.type_entree === CAS_B ? "warning" : "neutral"}>
@@ -312,7 +319,20 @@ export default function CommandeDetailPage() {
         </div>
       )}
 
-      <ProcedurePanel key={version} commandeId={id} onChange={load} />
+      <ProcedurePanel
+        key={version}
+        commandeId={id}
+        onChange={() => {
+          load();
+          setDevisRefresh((v) => v + 1);
+        }}
+      />
+
+      <DevisPanel
+        commande={commande}
+        refresh={devisRefresh}
+        onSaved={() => setVersion((v) => v + 1)}
+      />
 
       <div className="grid md:grid-cols-2 gap-6">
         {/* Technical details */}
@@ -323,7 +343,9 @@ export default function CommandeDetailPage() {
           <CardContent className="space-y-3 text-sm">
             <div className="grid grid-cols-2 gap-3">
               <div><span className="text-muted-foreground">Fichier:</span> {commande.nom_fichier}</div>
-              <div><span className="text-muted-foreground">Référence:</span> {commande.code_fichier || "—"}</div>
+              {commande.code_fichier && (
+                <div><span className="text-muted-foreground">Code fichier:</span> <span className="font-mono">{commande.code_fichier}</span></div>
+              )}
               <div><span className="text-muted-foreground">Canal:</span> {commande.canal_reception || "—"}</div>
               <div><span className="text-muted-foreground">Reçue par:</span> {commande.recu_par || commande.saisi_par}</div>
               <div><span className="text-muted-foreground">Quantité:</span> {commande.quantite}</div>

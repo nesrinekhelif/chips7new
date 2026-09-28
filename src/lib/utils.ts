@@ -102,21 +102,20 @@ export function initials(name: string): string {
 // Statuts de commande : définis par la procédure dans lib/workflow
 export { STATUTS_COMMANDE } from "./workflow";
 
-export const STATUTS_DEVIS = [
-  "En attente",
-  "Validé par gérant",
-  "Transmis au client",
-  "Converti en commande",
-  "Refusé",
-] as const;
+// Statuts de devis : définis dans lib/devis
+export { STATUTS_DEVIS } from "./devis";
 
 export const STATUT_BADGE: Record<string, string> = {
   ...Object.fromEntries(Object.entries(STATUT_INFO).map(([s, i]) => [s, i.badge])),
   "En attente": "badge-info",
-  "Validé par gérant": "badge-system",
-  "Transmis au client": "badge-warning",
-  "Converti en commande": "badge-success",
+  // Devis
+  Brouillon: "badge-neutral",
+  Soumis: "badge-info",
+  Validé: "badge-system",
+  Envoyé: "badge-warning",
+  Accepté: "badge-success",
   Refusé: "badge-danger",
+  Remplacé: "badge-neutral",
   Prospect: "badge-neutral",
   Actif: "badge-success",
   Dormant: "badge-warning",

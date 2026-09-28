@@ -4,6 +4,8 @@
 // bloquantes, rôles autorisés (matrice RACI) et dates renseignées à chaque passage.
 // Tout est pur (aucun accès base) pour être testable et partagé client / serveur.
 
+import { DEVIS } from "./devis";
+
 // ─────────────────────────── Rôles ───────────────────────────
 
 export const ROLES = ["gerant", "administration", "technique", "atelier", "finance"] as const;
@@ -108,8 +110,14 @@ export interface Dossier {
   clientId: number | null;
   prix: number;
   reste: number;
+  /** Code fichier historique (import Excel) : affiché, n'est plus une condition. */
   reference: string | null;
   nbFichiers: number;
+  /** Devis courant (plus grande version non « Remplacé ») ; null si aucun devis. */
+  devisStatut: string | null;
+  devisMontant: number;
+  devisNbLignes: number;
+  devisDelaiProductionJ?: number | null;
   accuseEnvoyeLe?: DateLike;
   devisValideLe?: DateLike;
   dateDevisEnvoye?: DateLike;
@@ -133,7 +141,7 @@ const fait = (v: DateLike) => v !== null && v !== undefined && v !== "";
 export function etapeCourante(d: Dossier): number {
   switch (d.statut) {
     case STATUTS.RECUE:
-      return fait(d.devisValideLe) ? 3 : fait(d.accuseEnvoyeLe) ? 2 : 1;
+      return !fait(d.accuseEnvoyeLe) ? 1 : d.devisStatut !== DEVIS.VALIDE ? 2 : 3;
     case STATUTS.DEVIS_ENVOYE:
       return 4;
     case STATUTS.CONFIRMEE:
@@ -194,6 +202,10 @@ export interface ActionDef {
   conditions?: (d: Dossier) => Condition[];
   /** Champs Prisma `Commande` à écrire (hors statut). */
   effets?: (d: Dossier, s: Saisie, ctx: Contexte) => Record<string, unknown>;
+  /** Champs Prisma `Devis` à écrire sur le devis courant (même transaction). */
+  effetsDevis?: (d: Dossier, s: Saisie, ctx: Contexte) => Record<string, unknown>;
+  /** Le devis courant passe « Remplacé » et une nouvelle version brouillon est créée. */
+  nouvelleVersionDevis?: boolean;
   /** Commentaire de l'historique. */
   commentaire?: (d: Dossier, s: Saisie) => string;
 }
@@ -211,10 +223,7 @@ const motif: Champ = { cle: "motif", label: "Motif", type: "textarea", requis: t
 function conditionsCloture(d: Dossier): Condition[] {
   const conds: Condition[] = [
     { label: "Bon de livraison signé", ok: fait(d.blSigneLe) || estImport(d) },
-    {
-      label: "Tracé archivé (référence technique + fichier)",
-      ok: (!!d.reference && d.nbFichiers > 0) || estImport(d),
-    },
+    { label: "Tracé archivé (fichier déposé)", ok: d.nbFichiers > 0 || estImport(d) },
     { label: "Solde financier encaissé (reste à payer = 0)", ok: d.reste <= 0.004 },
   ];
   return conds;
@@ -235,27 +244,63 @@ export const ACTIONS: ActionDef[] = [
     effets: (_d, s, ctx) => ({ accuseEnvoyeLe: ctx.maintenant, accuseCanal: txt(s, "canal") }),
     commentaire: (_d, s) => `Accusé de réception envoyé (${txt(s, "canal")})`,
   },
-  // ── Étape 2 — devis validé par le gérant ──
+  // ── Étape 2 — devis proposé par le technique, validé par le gérant ──
+  {
+    id: "soumettre_devis",
+    label: "Soumettre le devis au gérant",
+    description: "Le devis (lignes, coefficient, délai) est proposé au gérant pour validation.",
+    etape: 2,
+    de: [STATUTS.RECUE],
+    roles: ["technique", "gerant"],
+    visible: (d) => d.devisStatut === DEVIS.BROUILLON,
+    conditions: (d) => [
+      { label: "Client identifié", ok: d.clientId !== null },
+      { label: "Au moins une ligne de devis", ok: d.devisNbLignes > 0 },
+      { label: "Montant du devis supérieur à 0", ok: d.devisMontant > 0 },
+    ],
+    effetsDevis: (d, _s, ctx) => ({
+      statut: DEVIS.SOUMIS,
+      proposePar: ctx.par,
+      proposeLe: ctx.maintenant,
+      estimationPreliminaire: estCasB(d) && !fait(d.traceValideLe),
+    }),
+    commentaire: (d) =>
+      `Devis soumis au gérant : ${d.devisMontant} DA` +
+      (estCasB(d) && !fait(d.traceValideLe) ? " (estimation préliminaire, tracé à convertir)" : ""),
+  },
   {
     id: "valider_devis",
     label: "Valider le devis",
-    description: "Le gérant valide le montant et le délai de production.",
+    description: "Le gérant valide le montant et le délai de production du devis soumis.",
     etape: 2,
     de: [STATUTS.RECUE],
     roles: ["gerant"],
-    visible: (d) => !fait(d.devisValideLe),
-    champs: [
-      { cle: "montant", label: "Montant du devis (DA)", type: "number", requis: true },
-      { cle: "delaiProductionJ", label: "Délai de production estimé (jours)", type: "number" },
+    visible: (d) => d.devisStatut === DEVIS.SOUMIS,
+    conditions: (d) => [
+      { label: "Client identifié", ok: d.clientId !== null },
+      { label: "Montant du devis supérieur à 0", ok: d.devisMontant > 0 },
     ],
-    conditions: (d) => [{ label: "Client identifié", ok: d.clientId !== null }],
-    effets: (_d, s, ctx) => ({
-      prixChip7: Number(s.montant),
-      delaiProductionJ: s.delaiProductionJ ? Number(s.delaiProductionJ) : null,
+    effets: (d, _s, ctx) => ({
+      prixChip7: d.devisMontant,
+      delaiProductionJ: d.devisDelaiProductionJ ?? null,
       devisValideLe: ctx.maintenant,
       devisValidePar: ctx.par,
     }),
-    commentaire: (_d, s) => `Devis validé par le gérant : ${Number(s.montant)} DA`,
+    effetsDevis: (_d, _s, ctx) => ({ statut: DEVIS.VALIDE, dateValidationGerant: ctx.maintenant, validePar: ctx.par }),
+    commentaire: (d) => `Devis validé par le gérant : ${d.devisMontant} DA`,
+  },
+  {
+    id: "ajuster_devis",
+    label: "Demander un ajustement",
+    description: "Le devis soumis repart en brouillon pour correction.",
+    etape: 2,
+    de: [STATUTS.RECUE],
+    roles: ["gerant"],
+    variante: "outline",
+    visible: (d) => d.devisStatut === DEVIS.SOUMIS,
+    champs: [motif],
+    effetsDevis: (_d, s) => ({ statut: DEVIS.BROUILLON, motifAjustement: txt(s, "motif") }),
+    commentaire: (_d, s) => `Devis à ajuster : ${txt(s, "motif")}`,
   },
   // ── Étape 3 — envoi du devis ──
   {
@@ -268,10 +313,11 @@ export const ACTIONS: ActionDef[] = [
     roles: ["administration", "gerant"],
     champs: [{ cle: "canal", label: "Canal d'envoi", type: "select", requis: true, options: CANAUX }],
     conditions: (d) => [
-      { label: "Devis validé par le gérant", ok: fait(d.devisValideLe) },
+      { label: "Devis validé par le gérant", ok: fait(d.devisValideLe) && d.devisStatut === DEVIS.VALIDE },
       { label: "Montant du devis supérieur à 0", ok: d.prix > 0 },
     ],
     effets: (_d, s, ctx) => ({ dateDevisEnvoye: ctx.maintenant, canalDevis: txt(s, "canal") }),
+    effetsDevis: (_d, _s, ctx) => ({ statut: DEVIS.ENVOYE, dateReceptionClient: ctx.maintenant }),
     commentaire: (_d, s) => `Devis envoyé au client (${txt(s, "canal")})`,
   },
   // ── Étape 4 — réponse du client ──
@@ -297,12 +343,13 @@ export const ACTIONS: ActionDef[] = [
       dateReceptionTechnique: ctx.maintenant,
       preuveConfirmation: txt(s, "preuve"),
     }),
+    effetsDevis: (_d, _s, ctx) => ({ statut: DEVIS.ACCEPTE, dateValidationClient: ctx.maintenant }),
     commentaire: (_d, s) => `Confirmation client : ${txt(s, "preuve")}`,
   },
   {
     id: "negocier",
     label: "Négociation / modification",
-    description: "Retour à l'étape 2 : le devis doit être ajusté puis revalidé par le gérant.",
+    description: "Retour à l'étape 2 : nouvelle version du devis à ajuster puis faire revalider par le gérant.",
     etape: 4,
     de: [STATUTS.DEVIS_ENVOYE],
     vers: STATUTS.RECUE,
@@ -310,6 +357,9 @@ export const ACTIONS: ActionDef[] = [
     variante: "outline",
     champs: [motif],
     effets: () => ({ devisValideLe: null, devisValidePar: null, dateDevisEnvoye: null }),
+    // Le motif reste sur la version remplacée
+    effetsDevis: (_d, s) => ({ motifAjustement: txt(s, "motif") }),
+    nouvelleVersionDevis: true,
     commentaire: (_d, s) => `Négociation : ${txt(s, "motif")}`,
   },
   {
@@ -326,30 +376,20 @@ export const ACTIONS: ActionDef[] = [
       dateAnnulation: ctx.maintenant,
       motifAnnulation: `Non confirmée — ${txt(s, "motif")}`,
     }),
+    effetsDevis: (_d, _s, ctx) => ({ statut: DEVIS.REFUSE, dateRefus: ctx.maintenant }),
     commentaire: (_d, s) => `Annulée — non confirmée : ${txt(s, "motif")}`,
   },
   // ── Étape 5 — service technique ──
   {
-    id: "definir_reference",
-    label: "Attribuer la référence",
-    description: "Référence commande attribuée par le service technique.",
-    etape: 5,
-    de: [STATUTS.RECUE, STATUTS.DEVIS_ENVOYE, STATUTS.CONFIRMEE, STATUTS.EN_PRODUCTION],
-    roles: ["technique"],
-    variante: "outline",
-    champs: [{ cle: "reference", label: "Référence", type: "text", requis: true }],
-    effets: (_d, s) => ({ codeFichier: txt(s, "reference") }),
-    commentaire: (d, s) =>
-      d.reference ? `Référence modifiée : ${d.reference} → ${txt(s, "reference")}` : `Référence attribuée : ${txt(s, "reference")}`,
-  },
-  {
     id: "valider_trace",
     label: "Tracé validé (technique)",
-    description: "Cas A : tracé client vérifié. Cas B : modèle converti en tracé exploitable.",
+    description:
+      "Cas A : tracé client vérifié. Cas B : modèle converti en tracé exploitable (possible dès la réception, avant le devis définitif).",
     etape: 5,
-    de: [STATUTS.CONFIRMEE],
+    // Cas B : la conversion peut précéder le devis définitif (au choix du gérant)
+    de: [STATUTS.RECUE, STATUTS.CONFIRMEE],
     roles: ["technique"],
-    visible: (d) => !fait(d.traceValideLe),
+    visible: (d) => !fait(d.traceValideLe) && (d.statut === STATUTS.CONFIRMEE || estCasB(d)),
     champs: [{ cle: "commentaire", label: "Commentaire (corrections, format, machine…)", type: "textarea" }],
     conditions: (d) => [
       { label: estCasB(d) ? "Tracé converti déposé dans les fichiers" : "Fichier de tracé présent", ok: d.nbFichiers > 0 },
@@ -379,10 +419,7 @@ export const ACTIONS: ActionDef[] = [
     vers: STATUTS.EN_PRODUCTION,
     roles: ["technique"],
     conditions: (d) => {
-      const conds: Condition[] = [
-        { label: "Référence commande attribuée", ok: !!d.reference },
-        { label: "Tracé validé par le service technique", ok: fait(d.traceValideLe) },
-      ];
+      const conds: Condition[] = [{ label: "Tracé validé par le service technique", ok: fait(d.traceValideLe) }];
       if (estCasB(d)) conds.push({ label: "Tracé converti validé par le client (cas B)", ok: fait(d.traceValideClientLe) });
       return conds;
     },
@@ -598,6 +635,9 @@ export const ACTIONS: ActionDef[] = [
     variante: "destructive",
     champs: [motif],
     effets: (_d, s, ctx) => ({ dateAnnulation: ctx.maintenant, motifAnnulation: txt(s, "motif") }),
+    // Un devis pas encore accepté par le client ne doit plus apparaître comme à envoyer ou en attente
+    effetsDevis: (d, _s, ctx) =>
+      d.devisStatut && d.devisStatut !== DEVIS.ACCEPTE ? { statut: DEVIS.REFUSE, dateRefus: ctx.maintenant } : {},
     commentaire: (_d, s) => `Annulée : ${txt(s, "motif")}`,
   },
   {

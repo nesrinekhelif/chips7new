@@ -1,0 +1,139 @@
+import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { ErreurApi, lireCorps, route } from "@/lib/api";
+import { DEVIS, calculerDevis, devisModifiable, numeroDevis, totalLigne } from "@/lib/devis";
+import { devisDeLaCommande } from "@/lib/devis-serveur";
+import { getParametres } from "@/lib/parametres";
+import { STATUTS } from "@/lib/workflow";
+
+// Devis d'une commande : lecture des versions, enregistrement du brouillon.
+// Le statut du devis n'avance que par les actions de la procédure (/api/commandes/[id]/actions).
+
+/** "" → null : champ de formulaire vidé. */
+const vide = (v: unknown) => (v === "" ? null : v);
+
+const schemaLigne = z.object({
+  articleId: z.preprocess(vide, z.coerce.number().int().positive().nullable().optional()),
+  designation: z.string().trim().min(1, "Désignation obligatoire"),
+  typeCalcul: z.string().trim().min(1, "Type de calcul obligatoire"),
+  quantite: z.coerce.number().finite().min(0, "Quantité invalide"),
+  prixUnitaire: z.coerce.number().finite().min(0, "Prix unitaire invalide"),
+});
+
+const schemaDevis = z.object({
+  lignes: z.array(schemaLigne),
+  coefficient: z.preprocess(vide, z.coerce.number().finite().positive("Coefficient invalide").nullable().optional()),
+  delaiProductionJ: z.preprocess(vide, z.coerce.number().int().min(0, "Délai invalide").nullable().optional()),
+  validiteJ: z.preprocess(vide, z.coerce.number().int().min(1, "Validité : 1 à 365 jours").max(365, "Validité : 1 à 365 jours").nullable().optional()),
+  acomptePct: z.preprocess(vide, z.coerce.number().min(0, "Acompte : 0 à 100 %").max(100, "Acompte : 0 à 100 %").nullable().optional()),
+  conditionsPaiement: z.string().trim().nullable().optional(),
+  notes: z.string().trim().nullable().optional(),
+});
+
+export const GET = route<{ id: string }>(async ({ id }) => {
+  const commande = await db.commande.findUnique({ where: { id }, select: { id: true } });
+  if (!commande) throw new ErreurApi(404, "Commande introuvable");
+  return NextResponse.json(await devisDeLaCommande(id));
+});
+
+export const PUT = route<{ id: string }>(
+  async ({ req, id }) => {
+    const corps = await lireCorps(req, schemaDevis);
+
+    const commande = await db.commande.findUnique({
+      where: { id },
+      include: { client: { select: { coefficientMarge: true } } },
+    });
+    if (!commande) throw new ErreurApi(404, "Commande introuvable");
+    if (commande.statut !== STATUTS.RECUE) {
+      throw new ErreurApi(409, `Devis non modifiable : la commande est au statut « ${commande.statut} »`);
+    }
+
+    try {
+      await db.$transaction(async (tx) => {
+        const courant = await tx.devis.findFirst({
+          where: { commandeId: id, statut: { not: DEVIS.REMPLACE } },
+          orderBy: { version: "desc" },
+        });
+        if (courant && !devisModifiable(courant.statut)) {
+          throw new ErreurApi(409, `Devis non modifiable : il est au statut « ${courant.statut} »`);
+        }
+
+        const p = await getParametres(tx);
+        const coefficient = corps.coefficient ?? courant?.coefficient ?? commande.client?.coefficientMarge ?? 1;
+        const calcul = calculerDevis({
+          lignes: corps.lignes,
+          coefficient,
+          avecFacture: commande.avecFacture,
+          tauxTva: p.tauxTva,
+        });
+
+        const donnees = {
+          clientId: commande.clientId,
+          coefficient,
+          montant: new Prisma.Decimal(calcul.du),
+          montantHt: new Prisma.Decimal(calcul.ht),
+          tauxTva: calcul.tauxTva,
+          montantTva: new Prisma.Decimal(calcul.tva),
+          montantTtc: new Prisma.Decimal(calcul.ttc),
+          ...(corps.delaiProductionJ !== undefined && { delaiProductionJ: corps.delaiProductionJ }),
+          ...(corps.validiteJ != null && { validiteJ: corps.validiteJ }),
+          ...(corps.acomptePct != null && { acomptePct: corps.acomptePct }),
+          ...(corps.conditionsPaiement !== undefined && { conditionsPaiement: corps.conditionsPaiement || null }),
+          ...(corps.notes !== undefined && { notes: corps.notes || null }),
+        };
+        const lignes = corps.lignes.map((l) => ({
+          articleId: l.articleId ?? null,
+          designation: l.designation,
+          typeCalcul: l.typeCalcul,
+          quantite: l.quantite,
+          prixUnitaire: new Prisma.Decimal(l.prixUnitaire),
+          totalLigne: new Prisma.Decimal(totalLigne(l.quantite, l.prixUnitaire)),
+        }));
+
+        if (courant) {
+          await tx.devis.update({ where: { id: courant.id }, data: donnees });
+          await tx.devisLigne.deleteMany({ where: { devisId: courant.id } });
+          if (lignes.length > 0) {
+            await tx.devisLigne.createMany({ data: lignes.map((l) => ({ ...l, devisId: courant.id })) });
+          }
+          return;
+        }
+
+        // Première version (ou suivante si toutes ont été remplacées)
+        const derniere = await tx.devis.aggregate({ where: { commandeId: id }, _max: { version: true } });
+        const version = (derniere._max.version ?? 0) + 1;
+        await tx.devis.create({
+          data: {
+            ...donnees,
+            commandeId: id,
+            version,
+            numeroDevis: numeroDevis(commande.numeroCommande, version),
+            statut: DEVIS.BROUILLON,
+            dateEmission: new Date(),
+            validiteJ: corps.validiteJ ?? p.validiteDevisJ,
+            acomptePct: corps.acomptePct ?? p.acomptePctDefaut,
+            nomFichier: commande.nomFichier,
+            typeCarton: commande.typeCarton,
+            typeMachine: commande.typeMachine,
+            longueurMm: commande.longueurMm,
+            largeurMm: commande.largeurMm,
+            surfaceM2: commande.surfaceM2,
+            lignes: { create: lignes },
+          },
+        });
+      });
+    } catch (e) {
+      // Deux enregistrements simultanés de la première version
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        throw new ErreurApi(409, "Le devis vient d'être créé par un autre utilisateur : rechargez la page");
+      }
+      throw e;
+    }
+
+    return NextResponse.json(await devisDeLaCommande(id));
+  },
+  { roles: ["technique", "gerant"] }
+);

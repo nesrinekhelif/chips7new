@@ -1,5 +1,7 @@
 import { db } from "@/lib/db";
 import { encours } from "@/lib/finances";
+import { getParametres } from "@/lib/parametres";
+import { DEVIS, echeances } from "@/lib/devis";
 import {
   Card,
   CardHeader,
@@ -20,6 +22,8 @@ import {
   ArrowRight,
   CheckCircle2,
   Users,
+  Send,
+  CalendarX,
 } from "lucide-react";
 import { formatDA, formatNumber, formatDate, STATUT_BADGE } from "@/lib/utils";
 import Link from "next/link";
@@ -43,6 +47,9 @@ export default async function DashboardPage() {
     devisAEmettre,
     alertesDelai,
     dureeMoyenne,
+    devisValides,
+    devisEnvoyes,
+    parametres,
   ] = await Promise.all([
     db.commande.count(),
     db.commande.count({ where: { statut: { in: STATUTS_NON_CLOTURES } } }),
@@ -71,7 +78,7 @@ export default async function DashboardPage() {
       where: {
         statut: { notIn: STATUTS_SORTIS },
         prixChip7: { gt: 0 },
-        devisOrigine: { is: null },
+        devis: { none: {} },
       },
     }),
     db.$queryRaw<any[]>`
@@ -88,11 +95,57 @@ export default async function DashboardPage() {
                - date_commande::date) as duree
       FROM commandes WHERE statut = ANY(${STATUTS_LIVREES}::text[]) AND date_commande IS NOT NULL
     `,
+    // Devis validés par le gérant, pas encore envoyés (commande « Reçue ») : délai d'envoi à surveiller
+    db.devis.findMany({
+      where: { statut: DEVIS.VALIDE, dateValidationGerant: { not: null }, commande: { is: { statut: STATUTS.RECUE } } },
+      select: {
+        id: true,
+        numeroDevis: true,
+        dateValidationGerant: true,
+        validiteJ: true,
+        commande: { select: { id: true, numeroCommande: true, client: { select: { nom: true } } } },
+      },
+    }),
+    // Devis envoyés en attente de réponse (commande « Devis envoyé ») : validité à surveiller
+    db.devis.findMany({
+      where: { statut: DEVIS.ENVOYE, dateReceptionClient: { not: null }, commande: { is: { statut: STATUTS.DEVIS_ENVOYE } } },
+      select: {
+        id: true,
+        numeroDevis: true,
+        dateReceptionClient: true,
+        validiteJ: true,
+        commande: { select: { id: true, numeroCommande: true, client: { select: { nom: true } } } },
+      },
+    }),
+    getParametres(),
   ]);
 
   const ca = Number(caResult._sum.prixChip7 ?? 0);
   const enAttente = enc.creances;
   const duree = dureeMoyenne[0]?.duree ? Math.round(Number(dureeMoyenne[0].duree)) : null;
+
+  // Échéances des devis : validation gérant + délai d'envoi (h) ; envoi + validité (j)
+  const maintenant = new Date();
+  const devisEnRetard = devisValides
+    .map((d) => {
+      const e = echeances(
+        { dateValidationGerant: d.dateValidationGerant, dateEnvoi: null, validiteJ: d.validiteJ, delaiEnvoiDevisH: parametres.delaiEnvoiDevisH, statut: DEVIS.VALIDE },
+        maintenant
+      );
+      return { ...d, retard: e.envoiEnRetard, echeance: e.envoyerAvant };
+    })
+    .filter((d) => d.retard)
+    .sort((a, b) => (a.echeance?.getTime() ?? 0) - (b.echeance?.getTime() ?? 0));
+  const devisExpires = devisEnvoyes
+    .map((d) => {
+      const e = echeances(
+        { dateValidationGerant: null, dateEnvoi: d.dateReceptionClient, validiteJ: d.validiteJ, delaiEnvoiDevisH: parametres.delaiEnvoiDevisH, statut: DEVIS.ENVOYE },
+        maintenant
+      );
+      return { ...d, expire: e.expire, echeance: e.valableJusquau };
+    })
+    .filter((d) => d.expire)
+    .sort((a, b) => (a.echeance?.getTime() ?? 0) - (b.echeance?.getTime() ?? 0));
 
   const clientsDebiteurs = new Set(
     enc.clients.filter((l) => l.balance > 0.004).map((l) => l.id)
@@ -194,7 +247,7 @@ export default async function DashboardPage() {
           <CardDescription>Actions requises sur les commandes en cours</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <TodoCard
               icon={<FileWarning className="h-5 w-5" />}
               label="À chiffrer"
@@ -217,6 +270,22 @@ export default async function DashboardPage() {
               count={devisAEmettre}
               color="text-primary"
               bg="bg-primary/10"
+              href="/app/devis"
+            />
+            <TodoCard
+              icon={<Send className="h-5 w-5" />}
+              label="Devis à envoyer (délai dépassé)"
+              count={devisEnRetard.length}
+              color="text-destructive"
+              bg="bg-destructive/10"
+              href="/app/devis"
+            />
+            <TodoCard
+              icon={<CalendarX className="h-5 w-5" />}
+              label="Devis expirés"
+              count={devisExpires.length}
+              color="text-amber-600"
+              bg="bg-amber-500/10"
               href="/app/devis"
             />
             <TodoCard
@@ -282,6 +351,36 @@ export default async function DashboardPage() {
                   </div>
                 </div>
               ))}
+              {devisEnRetard.slice(0, 5).map((d) => (
+                <Link
+                  key={`envoi-${d.id}`}
+                  href={`/app/commandes/${d.commande?.id}`}
+                  className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/5 p-3 transition-colors hover:bg-destructive/10"
+                >
+                  <Send className="h-4 w-4 shrink-0 text-destructive" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{d.commande?.numeroCommande ?? d.numeroDevis}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {d.commande?.client?.nom || "Sans client"} · devis à envoyer avant le {formatDate(d.echeance)}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+              {devisExpires.slice(0, 5).map((d) => (
+                <Link
+                  key={`expire-${d.id}`}
+                  href={`/app/commandes/${d.commande?.id}`}
+                  className="flex items-center gap-3 rounded-lg border border-amber-400/40 bg-amber-50 p-3 transition-colors hover:bg-amber-100"
+                >
+                  <CalendarX className="h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{d.commande?.numeroCommande ?? d.numeroDevis}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {d.commande?.client?.nom || "Sans client"} · devis expiré le {formatDate(d.echeance)} — relancer ou renégocier
+                    </p>
+                  </div>
+                </Link>
+              ))}
               {enc.clients.filter((l) => l.balance > 0.004).slice(0, 5).map((c) => (
                 <div
                   key={c.id}
@@ -297,7 +396,7 @@ export default async function DashboardPage() {
                   <Badge variant="danger">{formatDA(c.balance, 0)}</Badge>
                 </div>
               ))}
-              {alertesDelai.length === 0 && enc.clients.filter((l) => l.balance > 0.004).length === 0 && (
+              {alertesDelai.length === 0 && devisEnRetard.length === 0 && devisExpires.length === 0 && enc.clients.filter((l) => l.balance > 0.004).length === 0 && (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <CheckCircle2 className="h-4 w-4 text-green-600" />
                   Aucune alerte — tout est sous contrôle.
