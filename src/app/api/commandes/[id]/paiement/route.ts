@@ -1,19 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { NextResponse } from "next/server";
+import { route } from "@/lib/api";
 import { solderCommande, detacherCommande } from "@/lib/finances";
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   const body = await req.json();
   const action = body.action as "solder" | "detacher";
   const saisiPar = session.user?.name || undefined;
@@ -37,4 +26,4 @@ export async function POST(
   }
 
   return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
-}
+});

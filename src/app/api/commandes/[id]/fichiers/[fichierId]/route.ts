@@ -1,50 +1,40 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { getDownloadUrl, deleteFile } from "@/lib/storage";
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: { id: string; fichierId: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
+// L'identifiant lu est celui du fichier (params.id, la commande, n'est pas contrôlé ici).
+type Params = { id: string; fichierId: string };
 
-  const fichierId = parseInt(params.fichierId, 10);
-  if (isNaN(fichierId)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
+export const GET = route<Params>(
+  async ({ id: fichierId }) => {
+    const fichier = await db.commandeFichier.findUnique({ where: { id: fichierId } });
+    if (!fichier) return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
 
-  const fichier = await db.commandeFichier.findUnique({ where: { id: fichierId } });
-  if (!fichier) return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
+    const url = await getDownloadUrl(fichier.cleStockage, fichier.nomOriginal);
+    return NextResponse.json({ url, filename: fichier.nomOriginal });
+  },
+  { id: "fichierId" }
+);
 
-  const url = await getDownloadUrl(fichier.cleStockage, fichier.nomOriginal);
-  return NextResponse.json({ url, filename: fichier.nomOriginal });
-}
+export const DELETE = route<Params>(
+  async ({ id: fichierId }) => {
+    const fichier = await db.commandeFichier.findUnique({ where: { id: fichierId } });
+    if (!fichier) return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: { id: string; fichierId: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
+    await deleteFile(fichier.cleStockage);
+    await db.commandeFichier.delete({ where: { id: fichierId } });
 
-  const fichierId = parseInt(params.fichierId, 10);
-  if (isNaN(fichierId)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
+    // Check if any files remain
+    const remaining = await db.commandeFichier.count({ where: { commandeId: fichier.commandeId } });
+    if (remaining === 0) {
+      await db.commande.update({
+        where: { id: fichier.commandeId },
+        data: { fichierRecu: false },
+      });
+    }
 
-  const fichier = await db.commandeFichier.findUnique({ where: { id: fichierId } });
-  if (!fichier) return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
-
-  await deleteFile(fichier.cleStockage);
-  await db.commandeFichier.delete({ where: { id: fichierId } });
-
-  // Check if any files remain
-  const remaining = await db.commandeFichier.count({ where: { commandeId: fichier.commandeId } });
-  if (remaining === 0) {
-    await db.commande.update({
-      where: { id: fichier.commandeId },
-      data: { fichierRecu: false },
-    });
-  }
-
-  return NextResponse.json({ message: "Fichier supprimé" });
-}
+    return NextResponse.json({ message: "Fichier supprimé" });
+  },
+  { id: "fichierId" }
+);

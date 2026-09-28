@@ -64,6 +64,11 @@ export const STATUTS_NON_CLOTURES: Statut[] = STATUTS_COMMANDE.filter(
 /** Commandes dont la forme est sortie (ou abandonnée) : plus de travail interne à suivre. */
 export const STATUTS_SORTIS: Statut[] = [STATUTS.LIVREE, STATUTS.CLOTUREE, STATUTS.ANNULEE];
 
+/** Commandes dues par le client (devis confirmé, non annulées) : base du CA, des soldes et créances. */
+export const STATUTS_DUS: Statut[] = STATUTS_COMMANDE.filter(
+  (s) => s !== STATUTS.RECUE && s !== STATUTS.DEVIS_ENVOYE && s !== STATUTS.ANNULEE
+);
+
 /** Statuts de l'ancienne application / du fichier Excel → nouveaux statuts. */
 export const STATUTS_ANCIENS: Record<string, Statut> = {
   Nouveau: STATUTS.RECUE,

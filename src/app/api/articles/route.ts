@@ -1,13 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { Prisma } from "@prisma/client";
 
-export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
+export const GET = route(async () => {
   const articles = await db.$queryRaw`
     SELECT a.*,
            (SELECT COUNT(*) FROM devis_lignes dl WHERE dl.article_id = a.id) AS "nbDevis"
@@ -23,12 +19,9 @@ export async function GET() {
       nbDevis: Number(a.nbDevis),
     }))
   );
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
+export const POST = route(async ({ req, session }) => {
   const data = await req.json();
 
   const article = await db.article.create({
@@ -58,4 +51,4 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json({ id: article.id, message: "Article créé" }, { status: 201 });
-}
+});

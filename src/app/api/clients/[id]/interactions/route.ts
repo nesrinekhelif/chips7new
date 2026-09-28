@@ -1,36 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const GET = route<{ id: string }>(async ({ id }) => {
   const interactions = await db.clientInteraction.findMany({
     where: { clientId: id },
     orderBy: { dateInteraction: "desc" },
   });
 
   return NextResponse.json(interactions);
-}
+});
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   const data = await req.json();
 
   const interaction = await db.clientInteraction.create({
@@ -45,4 +26,4 @@ export async function POST(
   });
 
   return NextResponse.json({ id: interaction.id, message: "Interaction enregistrée" }, { status: 201 });
-}
+});

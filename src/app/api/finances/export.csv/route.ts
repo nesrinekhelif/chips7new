@@ -1,12 +1,8 @@
 import { NextResponse } from "next/server";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { creances } from "@/lib/finances";
 
-export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
+export const GET = route(async () => {
   const rows = await creances();
 
   const headers = [
@@ -62,4 +58,4 @@ export async function GET() {
       "Content-Disposition": `attachment; filename="balance_agee_${new Date().toISOString().slice(0, 10)}.csv"`,
     },
   });
-}
+});

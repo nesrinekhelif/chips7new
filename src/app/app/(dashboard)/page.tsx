@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { formatDA, formatNumber, formatDate, STATUT_BADGE } from "@/lib/utils";
 import Link from "next/link";
-import { STATUTS, STATUTS_NON_CLOTURES, STATUTS_SORTIS } from "@/lib/workflow";
+import { STATUTS, STATUTS_DUS, STATUTS_NON_CLOTURES, STATUTS_SORTIS } from "@/lib/workflow";
 
 const STATUTS_LIVREES = [STATUTS.LIVREE, STATUTS.CLOTUREE];
 
@@ -46,12 +46,14 @@ export default async function DashboardPage() {
   ] = await Promise.all([
     db.commande.count(),
     db.commande.count({ where: { statut: { in: STATUTS_NON_CLOTURES } } }),
-    db.commande.aggregate({ _sum: { prixChip7: true } }),
+    // CA : commandes confirmées et non annulées
+    db.commande.aggregate({ where: { statut: { in: STATUTS_DUS } }, _sum: { prixChip7: true } }),
     encours(),
     db.commande.groupBy({ by: ["statut"], _count: true }),
     db.$queryRaw`
-      SELECT cl.nom, COUNT(c.id) as "nbCommandes", SUM(c.prix_chip7) as total
+      SELECT cl.nom, COUNT(c.id) as "nbCommandes", COALESCE(SUM(c.prix_chip7), 0) as total
       FROM commandes c JOIN clients cl ON c.client_id = cl.id
+      WHERE c.statut = ANY(${STATUTS_DUS}::text[])
       GROUP BY cl.id ORDER BY total DESC LIMIT 10
     `,
     db.$queryRaw`

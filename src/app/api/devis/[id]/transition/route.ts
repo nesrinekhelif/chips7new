@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { authOptions } from "@/lib/auth";
 import { getServerSession } from "next-auth";
 import { STATUTS } from "@/lib/workflow";
+import { prochainNumero } from "@/lib/numerotation";
 
 // Devis workflow:
 // En attente → Validé par gérant → Transmis au client → Converti en commande / Refusé
@@ -59,52 +60,51 @@ export async function POST(
 
   // If converting to commande, create a new commande
   if (action === "Converti en commande" && devis.clientId) {
-    const prefix = `CMD-${now.toISOString().slice(0, 7).replace("-", "")}`;
-    const lastCmd = await db.$queryRaw<Array<{ max: number | null }>>`
-      SELECT MAX((regexp_match(numero_commande, '(\\d{4})$'))[1]::INTEGER) as max
-      FROM commandes WHERE numero_commande LIKE ${prefix + "-%"}
-    `;
-    const nextNum = `${prefix}-${String((lastCmd[0]?.max ?? 0) + 1).padStart(4, "0")}`;
+    // Code commande (01545/26), commande, historique et devis enregistrés ensemble (tout ou rien)
+    const commande = await db.$transaction(async (tx) => {
+      const commande = await tx.commande.create({
+        data: {
+          clientId: devis.clientId,
+          numeroCommande: await prochainNumero("CMD", tx, now),
+          nomFichier: devis.nomFichier || `Devis ${devis.numeroDevis}`,
+          dateCommande: now,
+          // Devis validé, transmis puis accepté : la commande part directement au service technique
+          statut: STATUTS.CONFIRMEE,
+          recuPar: session.user?.name || null,
+          devisValideLe: devis.dateValidationGerant ?? now,
+          dateDevisEnvoye: devis.dateReceptionClient ?? now,
+          dateConfirmation: now,
+          dateReceptionTechnique: now,
+          preuveConfirmation: `Devis ${devis.numeroDevis} accepté par le client`,
+          saisiPar: session.user?.name || "Gérant",
+          typeCarton: devis.typeCarton,
+          typeMachine: devis.typeMachine,
+          longueurMm: devis.longueurMm,
+          largeurMm: devis.largeurMm,
+          surfaceM2: devis.surfaceM2,
+          prixChip7: devis.prixVente,
+          prixPublic: devis.prixVente,
+          resteAPayer: devis.prixVente,
+        },
+      });
 
-    const commande = await db.commande.create({
-      data: {
-        clientId: devis.clientId,
-        numeroCommande: nextNum,
-        nomFichier: devis.nomFichier || `Devis ${devis.numeroDevis}`,
-        dateCommande: now,
-        // Devis validé, transmis puis accepté : la commande part directement au service technique
-        statut: STATUTS.CONFIRMEE,
-        recuPar: session.user?.name || null,
-        devisValideLe: devis.dateValidationGerant ?? now,
-        dateDevisEnvoye: devis.dateReceptionClient ?? now,
-        dateConfirmation: now,
-        dateReceptionTechnique: now,
-        preuveConfirmation: `Devis ${devis.numeroDevis} accepté par le client`,
-        saisiPar: session.user?.name || "Gérant",
-        typeCarton: devis.typeCarton,
-        typeMachine: devis.typeMachine,
-        longueurMm: devis.longueurMm,
-        largeurMm: devis.largeurMm,
-        surfaceM2: devis.surfaceM2,
-        prixChip7: devis.prixVente,
-        prixPublic: devis.prixVente,
-        resteAPayer: devis.prixVente,
-      },
+      updateData.commandeId = commande.id;
+
+      await tx.historiqueStatut.create({
+        data: {
+          commandeId: commande.id,
+          nouveauStatut: STATUTS.CONFIRMEE,
+          action: "creation",
+          par: session.user?.name || null,
+          commentaire: `Créée depuis le devis ${devis.numeroDevis} (accepté par le client)`,
+        },
+      });
+
+      await tx.devis.update({ where: { id }, data: updateData });
+      return commande;
     });
+    const nextNum = commande.numeroCommande;
 
-    updateData.commandeId = commande.id;
-
-    await db.historiqueStatut.create({
-      data: {
-        commandeId: commande.id,
-        nouveauStatut: STATUTS.CONFIRMEE,
-        action: "creation",
-        par: session.user?.name || null,
-        commentaire: `Créée depuis le devis ${devis.numeroDevis} (accepté par le client)`,
-      },
-    });
-
-    await db.devis.update({ where: { id }, data: updateData });
     return NextResponse.json({
       message: "Devis converti en commande",
       commandeId: commande.id,

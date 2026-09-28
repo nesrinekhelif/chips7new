@@ -1,19 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { Prisma } from "@prisma/client";
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const GET = route<{ id: string }>(async ({ id }) => {
   const devis = await db.devis.findUnique({
     where: { id },
     include: {
@@ -37,18 +27,9 @@ export async function GET(
       totalLigne: Number(l.totalLigne),
     })),
   });
-}
+});
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const PUT = route<{ id: string }>(async ({ req, id }) => {
   const existing = await db.devis.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Devis introuvable" }, { status: 404 });
 
@@ -94,33 +75,22 @@ export async function PUT(
   }
 
   return NextResponse.json({ id: updated.id, message: "Devis mis à jour" });
-}
+});
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
+export const DELETE = route<{ id: string }>(
+  async ({ id }) => {
+    const existing = await db.devis.findUnique({ where: { id } });
+    if (!existing) return NextResponse.json({ error: "Devis introuvable" }, { status: 404 });
 
-  const role = (session.user as any).role;
-  if (role !== "admin") {
-    return NextResponse.json({ error: "Réservé aux administrateurs" }, { status: 403 });
-  }
+    if (existing.statut === "Converti en commande") {
+      return NextResponse.json(
+        { error: "Impossible de supprimer un devis déjà converti en commande" },
+        { status: 400 }
+      );
+    }
 
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
-  const existing = await db.devis.findUnique({ where: { id } });
-  if (!existing) return NextResponse.json({ error: "Devis introuvable" }, { status: 404 });
-
-  if (existing.statut === "Converti en commande") {
-    return NextResponse.json(
-      { error: "Impossible de supprimer un devis déjà converti en commande" },
-      { status: 400 }
-    );
-  }
-
-  await db.devis.delete({ where: { id } });
-  return NextResponse.json({ message: "Devis supprimé" });
-}
+    await db.devis.delete({ where: { id } });
+    return NextResponse.json({ message: "Devis supprimé" });
+  },
+  { admin: true }
+);

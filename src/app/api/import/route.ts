@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth";
 import { Prisma } from "@prisma/client";
 import * as XLSX from "xlsx";
 import { STATUTS } from "@/lib/workflow";
+import { lireCode, prochainNumero, reserverCode } from "@/lib/numerotation";
 
 const MOIS_FR = [
   "JANVIER", "FEVRIER", "MARS", "AVRIL", "MAI", "JUIN",
@@ -257,17 +258,21 @@ export async function POST(req: NextRequest) {
       maj++;
     } else {
       // CREATE new
-      const prefix = `CMD-${ligne.date.slice(0, 7).replace("-", "")}`;
-      const lastCmd = await db.$queryRaw<Array<{ max: number | null }>>`
-        SELECT MAX((regexp_match(numero_commande, '(\\d{4})$'))[1]::INTEGER) as max
-        FROM commandes WHERE numero_commande LIKE ${prefix + "-%"}
-      `;
-      const nextNum = `${prefix}-${String((lastCmd[0]?.max ?? 0) + 1).padStart(4, "0")}`;
-
-      const cmd = await db.commande.create({
+      // Le code du fichier (01545/26) devient le numéro de commande s'il est libre ; sinon numéro
+      // attribué dans l'année de la commande importée, avec la création (tout ou rien)
+      const cmd = await db.$transaction(async (tx) => {
+        let numeroCommande: string;
+        const code = lireCode(ligne.codeFichier) ? ligne.codeFichier.trim() : null;
+        if (code && !(await tx.commande.findUnique({ where: { numeroCommande: code }, select: { id: true } }))) {
+          await reserverCode("CMD", code, tx);
+          numeroCommande = code;
+        } else {
+          numeroCommande = await prochainNumero("CMD", tx, new Date(ligne.annee, 0, 1));
+        }
+        return tx.commande.create({
         data: {
           clientId: clientId ?? null,
-          numeroCommande: nextNum,
+          numeroCommande,
           codeFichier: ligne.codeFichier || null,
           nomFichier: ligne.nomFichier,
           dateCommande: new Date(ligne.date),
@@ -290,6 +295,7 @@ export async function POST(req: NextRequest) {
           observation: ligne.observation || null,
           delaiEnlevementJ: ligne.delaiEnlevementJ,
         },
+        });
       });
 
       if (!matchPool[key]) matchPool[key] = [];

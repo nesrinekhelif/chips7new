@@ -10,9 +10,14 @@ import { db } from "./db";
 import { Prisma } from "@prisma/client";
 import { encours } from "./finances";
 import type { AnalyseContext } from "@/types";
-import { STATUTS, STATUTS_NON_CLOTURES, STATUTS_SORTIS } from "./workflow";
+import { STATUTS, STATUTS_DUS, STATUTS_NON_CLOTURES, STATUTS_SORTIS } from "./workflow";
 
 const STATUTS_LIVREES = [STATUTS.LIVREE, STATUTS.CLOTUREE];
+
+// CA et indicateurs financiers : commandes dues seulement (devis confirmé, non annulées).
+// Les compteurs d'activité (commandes reçues, clients actifs, délais) portent sur toutes les commandes.
+const DUE = Prisma.sql`statut = ANY(${STATUTS_DUS}::text[])`;
+const DUE_C = Prisma.sql`c.statut = ANY(${STATUTS_DUS}::text[])`;
 
 function num(v: unknown, def = 0): number {
   if (v === null || v === undefined) return def;
@@ -85,12 +90,12 @@ export async function buildContext(): Promise<AnalyseContext> {
       date_fin: Date;
     }>
   >`
-    SELECT COUNT(*),
-           COALESCE(SUM(prix_chip7), 0),
-           COALESCE(SUM(CASE WHEN prix_chip7 > 0 THEN prix_chip7 END), 0),
-           COUNT(*) FILTER (WHERE prix_chip7 > 0),
-           MIN(date_commande),
-           MAX(date_commande)
+    SELECT COUNT(*) AS nb_total,
+           COALESCE(SUM(prix_chip7) FILTER (WHERE ${DUE}), 0) AS ca_total,
+           COALESCE(SUM(prix_chip7) FILTER (WHERE ${DUE} AND prix_chip7 > 0), 0) AS ca_pos,
+           COUNT(*) FILTER (WHERE ${DUE} AND prix_chip7 > 0) AS nb_pos,
+           MIN(date_commande) AS date_debut,
+           MAX(date_commande) AS date_fin
     FROM commandes WHERE date_commande IS NOT NULL
   `;
   const r = row[0];
@@ -111,15 +116,15 @@ export async function buildContext(): Promise<AnalyseContext> {
       : 100;
 
   const nbClients = await db.client.count();
-  const clientsAvecNaissance = await db.$queryRaw<bigint>`
-    SELECT COUNT(*) FROM (
+  const [{ nb: clientsAvecNaissance }] = await db.$queryRaw<Array<{ nb: bigint }>>`
+    SELECT COUNT(*) AS nb FROM (
       SELECT client_id FROM commandes
       WHERE client_id IS NOT NULL GROUP BY client_id
     ) t
   `;
-  const clientsActifs90j = await db.$queryRaw<bigint>`
+  const [{ nb: clientsActifs90j }] = await db.$queryRaw<Array<{ nb: bigint }>>`
     WITH m AS (SELECT MAX(date_commande) AS mx FROM commandes)
-    SELECT COUNT(DISTINCT client_id) FROM commandes, m
+    SELECT COUNT(DISTINCT client_id) AS nb FROM commandes, m
     WHERE client_id IS NOT NULL AND date_commande >= m.mx - INTERVAL '90 days'
   `;
 
@@ -132,7 +137,7 @@ export async function buildContext(): Promise<AnalyseContext> {
     SELECT COALESCE(SUM(prix_chip7), 0) AS ca,
            COUNT(*) AS nb,
            COALESCE(SUM(prix_chip7), 0) / NULLIF(COUNT(*) FILTER (WHERE prix_chip7 > 0), 0) AS panier
-    FROM commandes WHERE EXTRACT(YEAR FROM date_commande) = ${anneeRef}
+    FROM commandes WHERE EXTRACT(YEAR FROM date_commande) = ${anneeRef} AND ${DUE}
   `;
   const caR = caAnneeRow[0];
 
@@ -176,11 +181,11 @@ export async function buildContext(): Promise<AnalyseContext> {
            EXTRACT(YEAR FROM date_commande)::int AS annee,
            EXTRACT(MONTH FROM date_commande)::int AS m_no,
            COUNT(*) AS nb,
-           COALESCE(SUM(prix_chip7), 0) AS ca,
+           COALESCE(SUM(prix_chip7) FILTER (WHERE ${DUE}), 0) AS ca,
            COALESCE(SUM(verse), 0) AS verse,
-           COALESCE(SUM(reste_a_payer), 0) AS reste,
-           COALESCE(SUM(prix_chip7) FILTER (WHERE prix_chip7 > 0), 0) AS ca_pos,
-           COUNT(*) FILTER (WHERE prix_chip7 > 0) AS nb_pos
+           COALESCE(SUM(reste_a_payer) FILTER (WHERE ${DUE}), 0) AS reste,
+           COALESCE(SUM(prix_chip7) FILTER (WHERE ${DUE} AND prix_chip7 > 0), 0) AS ca_pos,
+           COUNT(*) FILTER (WHERE ${DUE} AND prix_chip7 > 0) AS nb_pos
     FROM commandes WHERE date_commande IS NOT NULL
     GROUP BY mois, annee, m_no
     ORDER BY mois
@@ -250,7 +255,7 @@ export async function buildContext(): Promise<AnalyseContext> {
              WHEN verse > 0 AND prix_chip7 > 0 AND reste_a_payer < prix_chip7 THEN 'Partiel'
              ELSE 'Impayé'
            END AS etat, COUNT(*) AS nb, COALESCE(SUM(reste_a_payer), 0) AS reste
-    FROM commandes GROUP BY etat ORDER BY nb DESC
+    FROM commandes WHERE ${DUE} GROUP BY etat ORDER BY nb DESC
   `;
   const etatsPaiement = etatsPaiementRows.map((r) => ({
     etat: r.etat,
@@ -275,18 +280,18 @@ export async function buildContext(): Promise<AnalyseContext> {
     }>
   >`
     SELECT cl.id, cl.nom,
-           COUNT(c.id) AS nb,
+           COUNT(c.id) FILTER (WHERE ${DUE_C}) AS nb,
            COUNT(DISTINCT to_char(date_commande, 'YYYY-MM')) AS mois_actifs,
-           COALESCE(SUM(c.prix_chip7), 0) AS ca,
+           COALESCE(SUM(c.prix_chip7) FILTER (WHERE ${DUE_C}), 0) AS ca,
            COALESCE(SUM(c.verse), 0) AS verse,
-           COALESCE(SUM(c.reste_a_payer), 0) AS reste,
+           COALESCE(SUM(c.reste_a_payer) FILTER (WHERE ${DUE_C}), 0) AS reste,
            MIN(c.date_commande) AS premiere,
            MAX(c.date_commande) AS derniere,
-           COALESCE(SUM(c.prix_chip7) FILTER (WHERE c.prix_chip7 > 0), 0) AS ca_pos,
-           COUNT(*) FILTER (WHERE c.prix_chip7 > 0) AS nb_pos
+           COALESCE(SUM(c.prix_chip7) FILTER (WHERE ${DUE_C} AND c.prix_chip7 > 0), 0) AS ca_pos,
+           COUNT(*) FILTER (WHERE ${DUE_C} AND c.prix_chip7 > 0) AS nb_pos
     FROM commandes c JOIN clients cl ON c.client_id = cl.id
     GROUP BY cl.id, cl.nom
-    HAVING COALESCE(SUM(c.prix_chip7), 0) > 0
+    HAVING COALESCE(SUM(c.prix_chip7) FILTER (WHERE ${DUE_C}), 0) > 0
     ORDER BY ca DESC LIMIT 12
   `;
 

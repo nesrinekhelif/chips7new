@@ -386,6 +386,19 @@ model Parametres {
   @@map("parametres")
 }
 
+// ─────────────────────────── Numérotation ───────────────────────────
+// Codes 5 chiffres / année (01545/26) : un compteur par suite (CMD, DEV, FAC, REC) et par année,
+// incrémenté atomiquement par src/lib/numerotation.ts. OP et BL reprennent le code de la commande.
+
+model Compteur {
+  prefixe String
+  annee   Int
+  dernier Int    @default(0) // dernier numéro attribué pour cette suite et cette année
+
+  @@id([prefixe, annee])
+  @@map("compteurs")
+}
+
 // ─────────────────────────── Utilisateurs ───────────────────────────
 
 model Utilisateur {

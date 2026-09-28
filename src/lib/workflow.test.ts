@@ -3,6 +3,7 @@ import {
   ACTIONS,
   CAS_B,
   STATUTS,
+  STATUTS_DUS,
   actionsDisponibles,
   etapeCourante,
   getAction,
@@ -195,5 +196,25 @@ describe("rôles (RACI)", () => {
   it("plusieurs rôles se cumulent, l'administrateur peut tout", () => {
     expect(peutAgir(action("cloturer"), ["administration", "finance"], false)).toBe(true);
     expect(peutAgir(action("lancer_production"), [], true)).toBe(true);
+  });
+});
+
+describe("STATUTS_DUS", () => {
+  it("contient Confirmée et tous les statuts suivants jusqu'à la clôture", () => {
+    expect(STATUTS_DUS).toEqual([
+      STATUTS.CONFIRMEE,
+      STATUTS.EN_PRODUCTION,
+      STATUTS.PRETE_LIVRAISON,
+      STATUTS.BL_EMIS,
+      STATUTS.EXPEDIEE,
+      STATUTS.LIVREE,
+      STATUTS.CLOTUREE,
+    ]);
+  });
+
+  it("exclut les devis non acceptés et les commandes annulées", () => {
+    expect(STATUTS_DUS).not.toContain(STATUTS.RECUE);
+    expect(STATUTS_DUS).not.toContain(STATUTS.DEVIS_ENVOYE);
+    expect(STATUTS_DUS).not.toContain(STATUTS.ANNULEE);
   });
 });

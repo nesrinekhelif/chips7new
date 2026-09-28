@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { authOptions } from "@/lib/auth";
 import { getServerSession } from "next-auth";
 import { encours } from "@/lib/finances";
-import { STATUTS_NON_CLOTURES } from "@/lib/workflow";
+import { STATUTS_DUS, STATUTS_NON_CLOTURES } from "@/lib/workflow";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -12,12 +12,14 @@ export async function GET() {
   const [totalCommandes, commandesEnCours, caResult, enc, statsStatut, topClients] = await Promise.all([
     db.commande.count(),
     db.commande.count({ where: { statut: { in: STATUTS_NON_CLOTURES } } }),
-    db.commande.aggregate({ _sum: { prixChip7: true } }),
+    // CA : commandes confirmées et non annulées
+    db.commande.aggregate({ where: { statut: { in: STATUTS_DUS } }, _sum: { prixChip7: true } }),
     encours(),
     db.commande.groupBy({ by: ["statut"], _count: true }),
     db.$queryRaw`
-      SELECT cl.nom, COUNT(c.id) as "nbCommandes", SUM(c.prix_chip7) as total
+      SELECT cl.nom, COUNT(c.id) as "nbCommandes", COALESCE(SUM(c.prix_chip7), 0) as total
       FROM commandes c JOIN clients cl ON c.client_id = cl.id
+      WHERE c.statut = ANY(${STATUTS_DUS}::text[])
       GROUP BY cl.id ORDER BY total DESC LIMIT 5
     `,
   ]);

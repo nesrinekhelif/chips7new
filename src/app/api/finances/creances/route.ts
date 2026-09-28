@@ -1,12 +1,8 @@
 import { NextResponse } from "next/server";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { creances, encours } from "@/lib/finances";
 
-export async function GET(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
+export const GET = route(async ({ req }) => {
   const url = new URL(req.url);
   const includeEncours = url.searchParams.get("encours") === "1";
 
@@ -17,4 +13,4 @@ export async function GET(req: Request) {
 
   const data = await creances();
   return NextResponse.json(data);
-}
+});

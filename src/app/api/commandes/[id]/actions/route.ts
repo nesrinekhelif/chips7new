@@ -1,7 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions, droits } from "@/lib/auth";
+import { route } from "@/lib/api";
 import { chargerDossier } from "@/lib/dossier";
 import { recalculerCommandes } from "@/lib/finances";
 import {
@@ -16,17 +15,11 @@ import {
 
 // Actions de la procédure (lib/workflow) : seul chemin pour faire avancer une commande.
 
-export async function GET(_req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const GET = route<{ id: string }>(async ({ id, droits }) => {
   const charge = await chargerDossier(id);
   if (!charge) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
   const { dossier } = charge;
-  const { roles, estAdmin } = droits(session);
+  const { roles, estAdmin } = droits;
 
   return NextResponse.json({
     statut: dossier.statut,
@@ -44,15 +37,9 @@ export async function GET(_req: NextRequest, { params }: { params: { id: string 
       autorise: peutAgir(a, roles, estAdmin),
     })),
   });
-}
+});
 
-export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
   const body = await req.json().catch(() => ({}));
   const action = getAction(String(body.action ?? ""));
   if (!action) return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
@@ -62,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (!charge) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
   const { commande, dossier } = charge;
 
-  const { roles, estAdmin, nom } = droits(session);
+  const { roles, estAdmin, nom } = droits;
   if (!peutAgir(action, roles, estAdmin)) {
     return NextResponse.json(
       { error: `Action « ${action.label} » réservée à : ${action.roles.join(", ")}` },
@@ -112,4 +99,4 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if ("prixChip7" in effets) await recalculerCommandes([id]);
 
   return NextResponse.json({ message: action.label, ancienStatut: commande.statut, nouveauStatut });
-}
+});

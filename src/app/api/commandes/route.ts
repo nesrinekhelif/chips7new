@@ -6,6 +6,7 @@ import { enregistrer } from "@/lib/finances";
 import { Prisma } from "@prisma/client";
 import { toPlain } from "@/lib/serialize";
 import { CAS_B, STATUTS } from "@/lib/workflow";
+import { prochainNumero } from "@/lib/numerotation";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -32,21 +33,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Le nom du fichier est obligatoire" }, { status: 400 });
   }
 
-  // Generate unique numero
-  const prefix = `CMD-${new Date().toISOString().slice(0, 7).replace("-", "")}`;
-  const lastCmd = await db.$queryRaw<Array<{ max: number | null }>>`
-    SELECT MAX((regexp_match(numero_commande, '(\\d{4})$'))[1]::INTEGER) as max
-    FROM commandes WHERE numero_commande LIKE ${prefix + "-%"}
-  `;
-  const nextNum = `${prefix}-${String((lastCmd[0]?.max ?? 0) + 1).padStart(4, "0")}`;
-
   const prixChip7 = Number(data.prixChip7 ?? 0);
   const verse = Number(data.verse ?? 0);
 
-  const commande = await db.commande.create({
+  // Code commande (01545/26) attribué dans la même transaction que la création (non consommé en cas d'échec)
+  const commande = await db.$transaction(async (tx) => tx.commande.create({
     data: {
       clientId: data.clientId ?? null,
-      numeroCommande: nextNum,
+      numeroCommande: await prochainNumero("CMD", tx),
       nomFichier: String(data.nomFichier).trim(),
       dateCommande: new Date(data.dateCommande || new Date()),
       // Toute commande entre par l'étape 1 ; elle avance ensuite par les actions de la procédure
@@ -76,7 +70,8 @@ export async function POST(req: NextRequest) {
       observation: data.observation || null,
       delaiEnlevementJ: Number(data.delaiEnlevementJ ?? 0),
     },
-  });
+  }));
+  const nextNum = commande.numeroCommande;
 
   // Record initial versement if any
   if (verse > 0 && data.clientId) {

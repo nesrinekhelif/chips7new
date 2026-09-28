@@ -1,22 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions, droits } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { Prisma } from "@prisma/client";
 import { recalculerCommandes } from "@/lib/finances";
 import { deleteFile, isConfigured } from "@/lib/storage";
 import { toPlain } from "@/lib/serialize";
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const GET = route<{ id: string }>(async ({ id }) => {
   const rows = await db.$queryRaw<Array<Record<string, unknown>>>`
     SELECT c.*, cl.nom AS client_nom, cl.telephone AS client_tel
     FROM commandes c
@@ -34,18 +24,9 @@ export async function GET(
   `;
 
   return NextResponse.json({ ...toPlain(rows[0]), historique });
-}
+});
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
   const existing = await db.commande.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
 
@@ -70,7 +51,7 @@ export async function PUT(
     existing.devisValideLe &&
     Number(data.prixChip7 || 0) !== Number(existing.prixChip7)
   ) {
-    const { roles, estAdmin } = droits(session);
+    const { roles, estAdmin } = droits;
     if (!estAdmin && !roles.includes("gerant")) {
       return NextResponse.json(
         { error: "Devis déjà validé : seul le gérant peut modifier le montant" },
@@ -107,44 +88,35 @@ export async function PUT(
   await recalculerCommandes([id]);
 
   return NextResponse.json({ message: "Commande mise à jour" });
-}
+});
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-  if ((session.user as any).role !== "admin") {
-    return NextResponse.json({ error: "Seul un administrateur peut supprimer une commande" }, { status: 403 });
-  }
+export const DELETE = route<{ id: string }>(
+  async ({ id }) => {
+    const existing = await db.commande.findUnique({
+      where: { id },
+      include: { fichiers: true, _count: { select: { affectations: true } } },
+    });
+    if (!existing) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
 
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
+    // Ne pas perdre l'historique financier
+    if (existing._count.affectations > 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Cette commande a des versements affectés. Détachez-les d'abord (page de la commande → paiement).",
+        },
+        { status: 409 }
+      );
+    }
 
-  const existing = await db.commande.findUnique({
-    where: { id },
-    include: { fichiers: true, _count: { select: { affectations: true } } },
-  });
-  if (!existing) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
+    await db.commande.delete({ where: { id } });
 
-  // Ne pas perdre l'historique financier
-  if (existing._count.affectations > 0) {
-    return NextResponse.json(
-      {
-        error:
-          "Cette commande a des versements affectés. Détachez-les d'abord (page de la commande → paiement).",
-      },
-      { status: 409 }
-    );
-  }
+    // Nettoyer les fichiers MinIO (les lignes commande_fichiers partent en cascade)
+    if (isConfigured()) {
+      await Promise.allSettled(existing.fichiers.map((f) => deleteFile(f.cleStockage)));
+    }
 
-  await db.commande.delete({ where: { id } });
-
-  // Nettoyer les fichiers MinIO (les lignes commande_fichiers partent en cascade)
-  if (isConfigured()) {
-    await Promise.allSettled(existing.fichiers.map((f) => deleteFile(f.cleStockage)));
-  }
-
-  return NextResponse.json({ message: "Commande supprimée" });
-}
+    return NextResponse.json({ message: "Commande supprimée" });
+  },
+  { admin: true, refus: "Seul un administrateur peut supprimer une commande" }
+);

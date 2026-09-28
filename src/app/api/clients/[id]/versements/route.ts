@@ -1,18 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { NextResponse } from "next/server";
+import { ErreurApi, route } from "@/lib/api";
 import { enregistrer, annuler, FinanceError } from "@/lib/finances";
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   const body = await req.json();
 
   try {
@@ -36,10 +26,8 @@ export async function POST(
     });
 
     return NextResponse.json({ id: versementId, message: "Versement enregistré" }, { status: 201 });
-  } catch (e: any) {
-    if (e instanceof FinanceError) {
-      return NextResponse.json({ error: e.message }, { status: 400 });
-    }
-    return NextResponse.json({ error: "Erreur interne" }, { status: 500 });
+  } catch (e) {
+    if (e instanceof FinanceError) throw new ErreurApi(400, e.message);
+    throw new ErreurApi(500, "Erreur interne");
   }
-}
+});

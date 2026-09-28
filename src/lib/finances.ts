@@ -1,9 +1,13 @@
 // CHIP7 — Logique financière : versements, avoirs, balance client
 //
 // Règle unique :
-//   balance client = Σ prix commandes − Σ versements actifs − Σ avoirs actifs
+//   balance client = Σ prix commandes dues − Σ versements actifs − Σ avoirs actifs
 //                    + Σ remboursements actifs
 //   (> 0 : le client doit ; < 0 : le client est créditeur)
+//
+// Commande due = devis confirmé et non annulée (STATUTS_DUS). Un versement sur une
+// commande non due (acompte avant confirmation, commande annulée) reste compté :
+// il apparaît comme crédit du client.
 //
 // Les tables versements / versement_affectations sont la source de vérité.
 // commandes.verse et commandes.resteAPayer en sont le reflet (recalculé ici).
@@ -28,6 +32,7 @@ export class FinanceError extends Error {
 export const TYPES = ["versement", "avoir", "remboursement"] as const;
 export { MODES } from "./modes";
 import { MODES } from "./modes";
+import { STATUTS, STATUTS_DUS } from "./workflow";
 
 function D(value: unknown): number {
   if (value === null || value === undefined || value === "") return 0;
@@ -73,9 +78,11 @@ export async function recalculerCommandes(commandeIds: number[]) {
   `;
 }
 
-// ── Commandes ouvertes (reste > 0) ──
+// ── Commandes ouvertes (dues, reste > 0) ──
+// inclureNonDues : pour une commande désignée explicitement (bouton « Payée »).
 
-export async function commandesOuvertes(clientId: number) {
+export async function commandesOuvertes(clientId: number, inclureNonDues = false) {
+  const filtreDues = inclureNonDues ? Prisma.empty : Prisma.sql`AND statut = ANY(${STATUTS_DUS}::text[])`;
   const rows = await db.$queryRaw<Array<{
     id: number;
     numero_commande: string;
@@ -90,7 +97,8 @@ export async function commandesOuvertes(clientId: number) {
            ROUND(COALESCE(verse, 0)::numeric, 2) AS verse,
            ROUND((COALESCE(prix_chip7, 0) - COALESCE(verse, 0))::numeric, 2) AS reste
     FROM commandes
-    WHERE client_id = ${clientId} AND COALESCE(prix_chip7, 0) - COALESCE(verse, 0) > 0.004
+    WHERE client_id = ${clientId} ${filtreDues}
+      AND COALESCE(prix_chip7, 0) - COALESCE(verse, 0) > 0.004
     ORDER BY date_commande, id
   `;
   return rows.map((r) => ({
@@ -271,11 +279,17 @@ export async function soldeClient(clientId: number): Promise<SoldeClient> {
     }>
   >`
     SELECT
-      (SELECT COALESCE(ROUND(SUM(prix_chip7)::numeric, 2), 0) FROM commandes WHERE client_id = ${clientId}) AS facture,
+      (SELECT COALESCE(ROUND(SUM(prix_chip7)::numeric, 2), 0) FROM commandes
+        WHERE client_id = ${clientId} AND statut = ANY(${STATUTS_DUS}::text[])) AS facture,
       (SELECT COALESCE(SUM(montant), 0) FROM versements WHERE client_id = ${clientId} AND type = 'versement' AND NOT annule) AS verse,
       (SELECT COALESCE(SUM(montant), 0) FROM versements WHERE client_id = ${clientId} AND type = 'avoir' AND NOT annule) AS avoirs,
       (SELECT COALESCE(SUM(montant), 0) FROM versements WHERE client_id = ${clientId} AND type = 'remboursement' AND NOT annule) AS rembourse,
-      (SELECT COALESCE(SUM(a.montant), 0) FROM versement_affectations a JOIN versements v ON v.id = a.versement_id WHERE v.client_id = ${clientId} AND NOT v.annule AND a.retire_le IS NULL) AS affecte
+      -- Seules les affectations à des commandes dues « consomment » l'argent du client
+      (SELECT COALESCE(SUM(a.montant), 0) FROM versement_affectations a
+        JOIN versements v ON v.id = a.versement_id
+        JOIN commandes c ON c.id = a.commande_id
+        WHERE v.client_id = ${clientId} AND NOT v.annule AND a.retire_le IS NULL
+          AND c.statut = ANY(${STATUTS_DUS}::text[])) AS affecte
   `;
   const r = row[0];
   const facture = num(r.facture);
@@ -320,7 +334,8 @@ export async function creances(): Promise<CreanceRow[]> {
              ROUND(COALESCE(prix_chip7, 0)::numeric, 2) AS prix,
              GREATEST(ROUND((COALESCE(prix_chip7, 0) - COALESCE(verse, 0))::numeric, 2), 0) AS reste,
              (CURRENT_DATE - date_commande::date) AS age
-      FROM commandes WHERE client_id IS NOT NULL
+      FROM commandes
+      WHERE client_id IS NOT NULL AND statut = ANY(${STATUTS_DUS}::text[])
     ), agg AS (
       SELECT client_id,
              SUM(prix) AS facture,
@@ -380,8 +395,9 @@ export async function encours(): Promise<Encours> {
   const lignes = await creances();
   const sansClient = await db.$queryRaw<Array<{ total: Prisma.Decimal }>>`
     SELECT COALESCE(SUM(GREATEST(COALESCE(prix_chip7, 0) - COALESCE(verse, 0), 0)), 0) AS total
-    FROM commandes WHERE client_id IS NULL
+    FROM commandes WHERE client_id IS NULL AND statut = ANY(${STATUTS_DUS}::text[])
   `;
+  // Trop-perçu par commande : versé au-delà du dû (0 pour une commande non due)
   const reg = await db.$queryRaw<
     Array<{
       verse: Prisma.Decimal;
@@ -390,11 +406,16 @@ export async function encours(): Promise<Encours> {
       nb_trop: bigint;
     }>
   >`
+    WITH du AS (
+      SELECT COALESCE(verse, 0) AS verse,
+             CASE WHEN statut = ANY(${STATUTS_DUS}::text[]) THEN COALESCE(prix_chip7, 0) ELSE 0 END AS montant_du
+      FROM commandes
+    )
     SELECT
       (SELECT COALESCE(SUM(montant), 0) FROM versements WHERE type = 'versement' AND NOT annule) AS verse,
       (SELECT COALESCE(SUM(montant), 0) FROM versements WHERE type = 'avoir' AND NOT annule) AS avoirs,
-      (SELECT COALESCE(SUM(GREATEST(COALESCE(verse, 0) - COALESCE(prix_chip7, 0), 0)), 0) FROM commandes WHERE COALESCE(verse, 0) > COALESCE(prix_chip7, 0)) AS trop,
-      (SELECT COUNT(*) FROM commandes WHERE COALESCE(verse, 0) > COALESCE(prix_chip7, 0)) AS nb_trop
+      (SELECT COALESCE(SUM(verse - montant_du), 0) FROM du WHERE verse > montant_du + 0.004) AS trop,
+      (SELECT COUNT(*) FROM du WHERE verse > montant_du + 0.004) AS nb_trop
   `;
   const r = reg[0];
 
@@ -526,7 +547,7 @@ export async function affecterCredit(
   clientId: number,
   commandeIds?: number[]
 ): Promise<number> {
-  const ouvertes = await commandesOuvertes(clientId);
+  const ouvertes = await commandesOuvertes(clientId, commandeIds !== undefined);
   const cible = commandeIds
     ? ouvertes.filter((c) => commandeIds.includes(c.id))
     : ouvertes;
@@ -603,11 +624,14 @@ export async function libererTropPercu(
 ): Promise<number> {
   const cmd = await db.commande.findUnique({
     where: { id: commandeId },
-    select: { prixChip7: true, verse: true },
+    select: { prixChip7: true, verse: true, statut: true },
   });
   if (!cmd) return 0;
 
-  const exces = D(D(cmd.verse) - Math.max(D(cmd.prixChip7), 0));
+  // Commande annulée : rien n'est dû, tout le versé redevient crédit client.
+  // Un acompte avant confirmation reste attaché à sa commande.
+  const du = cmd.statut === STATUTS.ANNULEE ? 0 : Math.max(D(cmd.prixChip7), 0);
+  const exces = D(D(cmd.verse) - du);
   if (exces <= 0) return 0;
 
   const lignes = await db.$queryRaw<

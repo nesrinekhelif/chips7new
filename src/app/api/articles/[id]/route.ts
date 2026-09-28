@@ -1,19 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
-import { getServerSession } from "next-auth";
+import { route } from "@/lib/api";
 import { Prisma } from "@prisma/client";
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const GET = route<{ id: string }>(async ({ id }) => {
   const article = await db.article.findUnique({
     where: { id },
     include: {
@@ -31,18 +21,9 @@ export async function GET(
     prixUnitaire: Number(article.prixUnitaire),
     seuilAlerte: article.seuilAlerte ? Number(article.seuilAlerte) : null,
   });
-}
+});
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const PUT = route<{ id: string }>(async ({ req, id, session }) => {
   const existing = await db.article.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Article introuvable" }, { status: 404 });
 
@@ -86,18 +67,9 @@ export async function PUT(
   }
 
   return NextResponse.json({ id: updated.id, message: "Article mis à jour" });
-}
+});
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: { id: string } }
-) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-
-  const id = parseInt(params.id, 10);
-  if (isNaN(id)) return NextResponse.json({ error: "ID invalide" }, { status: 400 });
-
+export const DELETE = route<{ id: string }>(async ({ id }) => {
   // Soft delete: deactivate instead of deleting
   await db.article.update({
     where: { id },
@@ -105,4 +77,4 @@ export async function DELETE(
   });
 
   return NextResponse.json({ message: "Article désactivé" });
-}
+});
