@@ -13,8 +13,10 @@ import {
 } from "@/components/ui/dialog";
 import { clientSchema, normalizeMode } from "@/lib/validations/client";
 import { MODES } from "@/lib/modes";
-import { TypeMachineSelect, useTypesMachine } from "@/components/parametres/type-machine-select";
+import { ListeSelect, useListe } from "@/components/parametres/liste-select";
 import type { ClientRow } from "./clients-view";
+
+const selectClass = "flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm";
 
 type FormValues = {
   nom: string;
@@ -62,7 +64,8 @@ export function ClientFormDialog({
   onSaved: (message: string, id: number) => void;
 }) {
   const [serverError, setServerError] = useState<string | null>(null);
-  const typesMachine = useTypesMachine();
+  const typesMachine = useListe("types-machine");
+  const margesContour = useListe("marges-contour");
   const {
     register,
     handleSubmit,
@@ -147,22 +150,30 @@ export function ClientFormDialog({
               <Input id="localisation" {...register("localisation")} />
             </Field>
             <Field label="Type de machine" error={errors.typeMachine?.message} htmlFor="typeMachine">
-              <TypeMachineSelect
+              <ListeSelect
                 id="typeMachine"
-                types={typesMachine}
+                liste="types-machine"
+                valeurs={typesMachine}
                 value={watch("typeMachine")}
                 onChange={(v) => setValue("typeMachine", v, { shouldDirty: true })}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                className={selectClass}
               />
             </Field>
-            <Field label="Contour" error={errors.contour?.message} htmlFor="contour">
-              <Input id="contour" {...register("contour")} />
+            <Field label="Marge contour" error={errors.contour?.message} htmlFor="contour">
+              <ListeSelect
+                id="contour"
+                liste="marges-contour"
+                valeurs={margesContour}
+                value={watch("contour")}
+                onChange={(v) => setValue("contour", v, { shouldDirty: true })}
+                className={selectClass}
+              />
             </Field>
             <Field label="Mode de paiement" error={errors.modePaiement?.message} htmlFor="modePaiement">
               <select
                 id="modePaiement"
                 {...register("modePaiement")}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                className={selectClass}
               >
                 {MODES.map((m) => (
                   <option key={m} value={m}>{m}</option>

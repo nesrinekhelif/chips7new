@@ -13,6 +13,7 @@ export interface ClientOption {
   personnel?: string | null;
   modePaiement?: string | null;
   typeMachine?: string | null;
+  contour?: string | null;
 }
 
 const MAX_RESULTATS = 50;

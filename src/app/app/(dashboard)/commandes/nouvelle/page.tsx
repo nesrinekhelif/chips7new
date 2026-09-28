@@ -28,7 +28,7 @@ import { CAS_B } from "@/lib/workflow";
 import { useToast } from "@/components/ui/toast";
 import { ClientPicker, type ClientOption } from "@/components/clients/client-picker";
 import { ClientFormDialog } from "@/components/clients/client-form-dialog";
-import { TypeMachineSelect, useTypesMachine } from "@/components/parametres/type-machine-select";
+import { ListeSelect, useListe } from "@/components/parametres/liste-select";
 
 const CANAUX = ["WhatsApp", "Email", "Téléphone", "Sur place"];
 
@@ -54,7 +54,9 @@ export default function NouvelleCommandePage() {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const typesMachine = useTypesMachine();
+  const typesMachine = useListe("types-machine");
+  const typesCarton = useListe("types-carton");
+  const margesContour = useListe("marges-contour");
   const [clients, setClients] = useState<ClientOption[]>([]);
   // Création d'un client sans quitter la commande : null = dialogue fermé, sinon le nom pré-rempli
   const [nouveauClient, setNouveauClient] = useState<string | null>(null);
@@ -98,8 +100,13 @@ export default function NouvelleCommandePage() {
     if (!client) return;
     // Un client qui paie en espèces n'a pas de facture (donc pas de TVA)
     update("avecFacture", !/^esp/i.test(client.modePaiement || ""));
-    // Machine habituelle du client, sans écraser un choix déjà fait
-    if (client.typeMachine) setForm((f: any) => (f.typeMachine ? f : { ...f, typeMachine: client.typeMachine }));
+    // Machine et contour habituels du client, sans écraser un choix déjà fait
+    const contour = /^\d+$/.test((client.contour ?? "").trim()) ? String(Number(client.contour)) : "";
+    setForm((f: any) => ({
+      ...f,
+      typeMachine: f.typeMachine || client.typeMachine || "",
+      largeurContourMm: f.largeurContourMm || contour,
+    }));
   }
 
   async function clientCree(message: string, id: number) {
@@ -346,17 +353,20 @@ export default function NouvelleCommandePage() {
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="typeCarton">Type carton</Label>
-                <Input
+                <ListeSelect
                   id="typeCarton"
+                  liste="types-carton"
+                  valeurs={typesCarton}
                   value={form.typeCarton}
-                  onChange={(e) => update("typeCarton", e.target.value)}
+                  onChange={(v) => update("typeCarton", v)}
                 />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="typeMachine">Type machine</Label>
-                <TypeMachineSelect
+                <ListeSelect
                   id="typeMachine"
-                  types={typesMachine}
+                  liste="types-machine"
+                  valeurs={typesMachine}
                   value={form.typeMachine}
                   onChange={(v) => update("typeMachine", v)}
                 />
@@ -382,14 +392,13 @@ export default function NouvelleCommandePage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="margeContour">Marge contour (mm)</Label>
-                <Input
+                <Label htmlFor="margeContour">Marge contour</Label>
+                <ListeSelect
                   id="margeContour"
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={form.largeurContourMm}
-                  onChange={(e) => update("largeurContourMm", e.target.value)}
+                  liste="marges-contour"
+                  valeurs={margesContour}
+                  value={String(form.largeurContourMm ?? "")}
+                  onChange={(v) => update("largeurContourMm", v)}
                 />
               </div>
               <label className="flex items-center gap-2 self-end pb-3 text-sm">

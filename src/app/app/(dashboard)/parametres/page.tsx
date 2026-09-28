@@ -9,10 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Building2, FileText, Loader2, Lock, Save, Settings } from "lucide-react";
+import { Building2, Cog, FileText, Frame, Layers, Loader2, Lock, Save, Settings } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
-import { TypesMachineCard } from "@/components/parametres/types-machine-card";
+import { ListeCard } from "@/components/parametres/liste-card";
 
 interface Parametres {
   tauxTva: number;
@@ -230,7 +230,9 @@ export default function ParametresPage() {
           </CardContent>
         </Card>
 
-        <TypesMachineCard peutModifier={peutModifier} />
+        <ListeCard liste="types-machine" icone={Cog} peutModifier={peutModifier} />
+        <ListeCard liste="types-carton" icone={Layers} peutModifier={peutModifier} />
+        <ListeCard liste="marges-contour" icone={Frame} peutModifier={peutModifier} />
       </div>
     </form>
   );

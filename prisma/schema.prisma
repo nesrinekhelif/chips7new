@@ -410,7 +410,10 @@ model Parametres {
   telephone         String?
   email             String?
   identifiantFiscal String?  @map("identifiant_fiscal")
-  typesMachine      String[] @default([]) @map("types_machine") // liste proposée pour commandes et clients
+  // Listes proposées dans les commandes et les fiches client (src/lib/listes.ts)
+  typesMachine      String[] @default([]) @map("types_machine")
+  typesCarton       String[] @default([]) @map("types_carton")
+  margesContourMm   Int[]    @default([]) @map("marges_contour_mm")
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("parametres")
