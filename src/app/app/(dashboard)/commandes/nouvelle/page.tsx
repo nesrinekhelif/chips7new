@@ -72,6 +72,8 @@ export default function NouvelleCommandePage() {
     delaiEnlevementJ: 0,
     longueurMm: "",
     largeurMm: "",
+    effetMiroir: false,
+    largeurContourMm: "",
     fichierRecu: false,
   });
 
@@ -147,7 +149,8 @@ export default function NouvelleCommandePage() {
     const res = await fetch("/api/commandes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      // largeur_contour_mm est un entier en base
+      body: JSON.stringify({ ...form, largeurContourMm: Math.round(Number(form.largeurContourMm) || 0) }),
     });
     const result = await res.json();
     if (!res.ok) {
@@ -372,6 +375,26 @@ export default function NouvelleCommandePage() {
                   onChange={(e) => update("largeurMm", e.target.value)}
                 />
               </div>
+              <div className="space-y-2">
+                <Label htmlFor="margeContour">Marge contour (mm)</Label>
+                <Input
+                  id="margeContour"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={form.largeurContourMm}
+                  onChange={(e) => update("largeurContourMm", e.target.value)}
+                />
+              </div>
+              <label className="flex items-center gap-2 self-end pb-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={form.effetMiroir}
+                  onChange={(e) => update("effetMiroir", e.target.checked)}
+                  className="h-4 w-4 rounded border-input"
+                />
+                Effet miroir
+              </label>
             </CardContent>
           </Card>
 
