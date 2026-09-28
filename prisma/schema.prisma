@@ -1,0 +1,421 @@
+// CHIP7 — Prisma schema
+// Gestion des commandes de formes de découpe
+// Flux : procédure CHIP7-PROC-CMD-001 en 11 étapes (statuts et transitions : src/lib/workflow.ts)
+// + Devis, CRM, Finances (versements/avoirs), Business Analyse, Import Excel, Stock articles
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────── Clients ───────────────────────────
+
+model Client {
+  id              Int               @id @default(autoincrement())
+  nom             String
+  personnel       String?
+  localisation    String?
+  telephone       String?
+  email           String?
+  adresse         String?
+  typeMachine     String?           @map("type_machine")
+  contour         String?
+  modePaiement    String            @default("Espece") @map("mode_paiement")
+  coefficientMarge Float           @default(1) @map("coefficient_marge")
+  dateCreation    DateTime          @default(now()) @map("date_creation")
+
+  commandes       Commande[]
+  devis           Devis[]
+  versements      Versement[]
+  interactions    ClientInteraction[]
+
+  @@map("clients")
+}
+
+// ─────────────────────────── Commandes ───────────────────────────
+
+model Commande {
+  id                   Int               @id @default(autoincrement())
+  clientId             Int?              @map("client_id")
+  numeroCommande       String            @unique @map("numero_commande")
+  codeFichier          String?           @map("code_fichier")
+  nomFichier           String            @map("nom_fichier")
+  dateCommande         DateTime          @map("date_commande")
+  statut               String            @default("Reçue")
+  fichierRecu         Boolean           @default(false) @map("fichier_recu")
+  saisiPar             String            @default("Gerant") @map("saisi_par")
+  effetMiroir          Boolean           @default(false) @map("effet_miroir")
+  largeurContourMm     Int               @default(0) @map("largeur_contour_mm")
+  typeCarton           String?           @map("type_carton")
+  typeMachine          String?           @map("type_machine")
+  longueurMm           Float?            @map("longueur_mm")
+  largeurMm            Float?            @map("largeur_mm")
+  surfaceM2            Float?            @map("surface_m2")
+  metrageCoupantMm     Float             @default(0) @map("metrage_coupant_mm")
+  metrageRainantMm     Float             @default(0) @map("metrage_rainant_mm")
+  metragePerforantMm   Float             @default(0) @map("metrage_perforant_mm")
+  metrageMousseNoireMm Float             @default(0) @map("metrage_mousse_noire_mm")
+  metrageMousseMm      Float             @default(0) @map("metrage_mousse_mm")
+  prixChip7            Decimal           @default(0) @map("prix_chip7") @db.Decimal(14, 2)
+  prixPublic           Decimal           @default(0) @map("prix_public") @db.Decimal(14, 2)
+  verse                Decimal           @default(0) @db.Decimal(14, 2)
+  resteAPayer          Decimal           @default(0) @map("reste_a_payer") @db.Decimal(14, 2)
+  dateReceptionTechnique DateTime?      @map("date_reception_technique")
+  dateProduction       DateTime?         @map("date_production")
+  dateRecuperation     DateTime?         @map("date_recuperation")
+  dateLogistique       DateTime?         @map("date_logistique")
+  dateLivraison        DateTime?         @map("date_livraison")
+  observation          String?
+  delaiEnlevementJ     Int               @default(0) @map("delai_enlevement_j")
+
+  // ── Procédure CHIP7-PROC-CMD-001 (voir src/lib/workflow.ts) ──
+  // Étape 1 — réception
+  origine              String            @default("APP")          // APP | IMPORT
+  canalReception       String?           @map("canal_reception")  // Email | WhatsApp | Téléphone | Sur place
+  typeEntree           String            @default("TRACE_FOURNI") @map("type_entree") // TRACE_FOURNI (cas A) | MODELE_A_CONVERTIR (cas B)
+  avecFacture          Boolean           @default(false) @map("avec_facture") // true : facture + TVA ; false : paiement espèces sans facture
+  quantite             Int               @default(1)
+  recuPar              String?           @map("recu_par")
+  accuseEnvoyeLe       DateTime?         @map("accuse_envoye_le")
+  accuseCanal          String?           @map("accuse_canal")
+  // Étapes 2 à 4 — devis et confirmation
+  devisValideLe        DateTime?         @map("devis_valide_le")
+  devisValidePar       String?           @map("devis_valide_par")
+  delaiProductionJ     Int?              @map("delai_production_j")
+  dateDevisEnvoye      DateTime?         @map("date_devis_envoye")
+  canalDevis           String?           @map("canal_devis")
+  dateConfirmation     DateTime?         @map("date_confirmation")
+  preuveConfirmation   String?           @map("preuve_confirmation")
+  // Étape 5 — service technique (la référence commande = code_fichier, attribuée par le technique)
+  traceValideLe        DateTime?         @map("trace_valide_le")
+  traceValidePar       String?           @map("trace_valide_par")
+  traceValideClientLe  DateTime?         @map("trace_valide_client_le")
+  traceValideClientPreuve String?        @map("trace_valide_client_preuve")
+  // Étapes 6 et 7 — production et transfert
+  dateFinProduction    DateTime?         @map("date_fin_production")
+  controleQualiteLe    DateTime?         @map("controle_qualite_le")
+  controleQualitePar   String?           @map("controle_qualite_par")
+  // Étapes 8 à 10 — logistique
+  modeReception        String?           @map("mode_reception")   // RETRAIT | LIVRAISON
+  adresseLivraison     String?           @map("adresse_livraison")
+  livreurNom           String?           @map("livreur_nom")
+  creneauLivraison     String?           @map("creneau_livraison")
+  dateExpedition       DateTime?         @map("date_expedition")
+  recuParNom           String?           @map("recu_par_nom")
+  blSigneLe            DateTime?         @map("bl_signe_le")
+  preuveLivraison      String?           @map("preuve_livraison")
+  // Étape 11 — clôture / annulation
+  dateCloture          DateTime?         @map("date_cloture")
+  dateAnnulation       DateTime?         @map("date_annulation")
+  motifAnnulation      String?           @map("motif_annulation")
+
+  createdAt            DateTime          @default(now()) @map("created_at")
+  updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at")
+
+  client               Client?           @relation(fields: [clientId], references: [id])
+  devisOrigine         Devis?
+  historiqueStatuts    HistoriqueStatut[]
+  tachesSuivi          TacheSuivi[]
+  fichiers             CommandeFichier[]
+  affectations         VersementAffectation[]
+
+  @@index([dateCommande], map: "idx_commandes_date")
+  @@index([statut], map: "idx_commandes_statut")
+  @@index([clientId], map: "idx_commandes_client")
+  @@map("commandes")
+}
+
+// ─────────────────────────── Devis ───────────────────────────
+
+model Devis {
+  id                   Int               @id @default(autoincrement())
+  commandeId           Int?              @unique @map("commande_id")
+  numeroDevis          String            @unique @map("numero_devis")
+  montant              Decimal           @db.Decimal(14, 2)
+  statut               String            @default("En attente")
+  dateEmission         DateTime?         @map("date_emission")
+  dateValidationGerant DateTime?         @map("date_validation_gerant")
+  dateReceptionClient  DateTime?         @map("date_reception_client")
+  dateValidationClient DateTime?         @map("date_validation_client")
+  datePaiement         DateTime?         @map("date_paiement")
+  modePaiement         String?           @map("mode_paiement")
+  montantPaye          Decimal           @default(0) @map("montant_paye") @db.Decimal(14, 2)
+  notes                String?
+  clientId             Int?              @map("client_id")
+  nomFichier           String?           @map("nom_fichier")
+  typeCarton           String?           @map("type_carton")
+  typeMachine          String?           @map("type_machine")
+  longueurMm           Float?            @map("longueur_mm")
+  largeurMm            Float?            @map("largeur_mm")
+  surfaceM2            Float?            @map("surface_m2")
+  prixChip7            Decimal           @default(0) @map("prix_chip7") @db.Decimal(14, 2)
+  coefficient          Float             @default(1)
+  prixVente            Decimal           @default(0) @map("prix_vente") @db.Decimal(14, 2)
+  dateConversion       DateTime?         @map("date_conversion")
+  dateRefus            DateTime?         @map("date_refus")
+  createdAt            DateTime          @default(now()) @map("created_at")
+
+  commande             Commande?         @relation(fields: [commandeId], references: [id])
+  client               Client?           @relation(fields: [clientId], references: [id])
+  lignes               DevisLigne[]
+  mouvements           ArticleMouvement[]
+
+  @@map("devis")
+}
+
+model DevisLigne {
+  id           Int      @id @default(autoincrement())
+  devisId      Int      @map("devis_id")
+  articleId    Int?     @map("article_id")
+  designation  String
+  typeCalcul   String   @map("type_calcul")
+  quantite     Float
+  prixUnitaire Decimal  @map("prix_unitaire") @db.Decimal(14, 2)
+  totalLigne   Decimal  @map("total_ligne") @db.Decimal(14, 2)
+
+  devis        Devis    @relation(fields: [devisId], references: [id], onDelete: Cascade)
+  article      Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+
+  @@index([devisId], map: "idx_devis_lignes_devis")
+  @@map("devis_lignes")
+}
+
+// ─────────────────────────── Articles & Stock ───────────────────────────
+
+model Article {
+  id                 Int     @id @default(autoincrement())
+  designation        String  @unique
+  typeCalcul         String  @map("type_calcul")
+  prixUnitaire       Decimal @map("prix_unitaire") @db.Decimal(14, 2)
+  actif              Boolean @default(true)
+  suiviStock         Boolean @default(false) @map("suivi_stock")
+  quantiteDisponible Float   @default(0) @map("quantite_disponible")
+  seuilAlerte        Float?   @map("seuil_alerte")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  devisLignes        DevisLigne[]
+  mouvements         ArticleMouvement[]
+
+  @@map("articles")
+}
+
+model ArticleMouvement {
+  id            Int      @id @default(autoincrement())
+  articleId     Int      @map("article_id")
+  dateMouvement DateTime @default(now()) @map("date_mouvement")
+  typeMouvement String   @map("type_mouvement")
+  quantite      Float
+  stockApres    Float    @map("stock_apres")
+  motif         String?
+  devisId       Int?     @map("devis_id")
+  utilisateur   String?
+
+  article       Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  devis         Devis?   @relation(fields: [devisId], references: [id], onDelete: SetNull)
+
+  @@index([articleId], map: "idx_articles_mouvements_article")
+  @@map("articles_mouvements")
+}
+
+// ─────────────────────────── Finances ───────────────────────────
+
+model Versement {
+  id             Int       @id @default(autoincrement())
+  clientId       Int       @map("client_id")
+  type           String    @default("versement")
+  dateVersement  DateTime  @default(now()) @map("date_versement")
+  montant        Decimal   @db.Decimal(14, 2)
+  mode           String?
+  reference      String?
+  note           String?
+  source         String    @default("saisie")
+  saisiPar       String?   @map("saisi_par")
+  annule         Boolean   @default(false)
+  annuleMotif    String?   @map("annule_motif")
+  annulePar      String?   @map("annule_par")
+  annuleLe       DateTime? @map("annule_le")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  client         Client     @relation(fields: [clientId], references: [id])
+  affectations   VersementAffectation[]
+
+  @@index([clientId, dateVersement], map: "idx_versements_client")
+  @@map("versements")
+}
+
+model VersementAffectation {
+  id           Int       @id @default(autoincrement())
+  versementId  Int       @map("versement_id")
+  commandeId   Int       @map("commande_id")
+  montant      Decimal   @db.Decimal(14, 2)
+  retireLe     DateTime? @map("retire_le")
+  retirePar    String?   @map("retire_par")
+  retireMotif  String?   @map("retire_motif")
+
+  versement    Versement @relation(fields: [versementId], references: [id])
+  commande     Commande  @relation(fields: [commandeId], references: [id])
+
+  @@index([versementId], map: "idx_affectations_versement")
+  @@index([commandeId], map: "idx_affectations_commande")
+  @@map("versement_affectations")
+}
+
+// ─────────────────────────── Historique & Suivi ───────────────────────────
+
+model HistoriqueStatut {
+  id            Int      @id @default(autoincrement())
+  commandeId    Int      @map("commande_id")
+  ancienStatut  String?  @map("ancien_statut")
+  nouveauStatut String?  @map("nouveau_statut")
+  dateChangement DateTime @default(now()) @map("date_changement")
+  commentaire   String?
+  action        String?
+  par           String?
+
+  commande      Commande @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+
+  @@map("historique_statuts")
+}
+
+model TacheSuivi {
+  id           Int      @id @default(autoincrement())
+  commandeId   Int      @map("commande_id")
+  typeTache    String   @map("type_tache")
+  description  String?
+  dateEcheance DateTime? @map("date_echeance")
+  dateRealisation DateTime? @map("date_realisation")
+  statut       String   @default("En attente")
+  priorite     String   @default("Moyenne")
+  assigneA     String?  @map("assigne_a")
+
+  commande     Commande @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+
+  @@map("taches_suivi")
+}
+
+// ─────────────────────────── CRM ───────────────────────────
+
+model ClientInteraction {
+  id               Int      @id @default(autoincrement())
+  clientId         Int      @map("client_id")
+  typeInteraction  String   @default("Appel") @map("type_interaction")
+  objet            String?
+  contenu          String?
+  dateInteraction  DateTime @default(now()) @map("date_interaction")
+  collaborateur    String   @default("Gerant")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  client           Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId], map: "idx_interactions_client")
+  @@map("client_interactions")
+}
+
+// ─────────────────────────── Import ───────────────────────────
+
+model ImportLog {
+  id            Int      @id @default(autoincrement())
+  nomFichier    String?  @map("nom_fichier")
+  dateImport    DateTime @default(now()) @map("date_import")
+  nbCree        Int      @default(0) @map("nb_cree")
+  nbMaj         Int      @default(0) @map("nb_maj")
+  nbIgnore      Int      @default(0) @map("nb_ignore")
+  anneeReference Int?    @map("annee_reference")
+  detail        String?
+
+  @@map("import_log")
+}
+
+// ─────────────────────────── Matieres premieres ───────────────────────────
+
+model MatiereConso {
+  id        Int    @id @default(autoincrement())
+  mois      Int    @unique
+  moisLabel String @default("") @map("mois_label")
+  bois18    Int    @default(0) @map("bois18")
+  bois15    Int    @default(0) @map("bois15")
+  bois12    Int    @default(0) @map("bois12")
+  total     Int    @default(0)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("matieres_conso")
+}
+
+model MatiereMouvement {
+  id          Int      @id @default(autoincrement())
+  dateMouvement DateTime? @map("date_mouvement")
+  typeBois    String?  @map("type_bois")
+  total       Int      @default(0)
+  entree      Int      @default(0)
+  pret        Int      @default(0)
+  sortie      Int      @default(0)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("matieres_mouvements")
+}
+
+model MatiereMeta {
+  id        Int     @id @default(1) // ligne unique (singleton)
+  restant   Int     @default(0)
+  remarque  String  @default("")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("matieres_meta")
+}
+
+// ─────────────────────────── Paramètres ───────────────────────────
+
+model Parametres {
+  id                Int      @id @default(1) // ligne unique (singleton)
+  devise            String   @default("DA")
+  tauxTva           Float    @default(19) @map("taux_tva") // appliqué seulement aux commandes avec facture
+  validiteDevisJ    Int      @default(30) @map("validite_devis_j")
+  delaiEnvoiDevisH  Int      @default(24) @map("delai_envoi_devis_h")
+  raisonSociale     String   @default("CHIP7 SYSTEMS") @map("raison_sociale")
+  adresse           String?
+  telephone         String?
+  email             String?
+  identifiantFiscal String?  @map("identifiant_fiscal")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("parametres")
+}
+
+// ─────────────────────────── Utilisateurs ───────────────────────────
+
+model Utilisateur {
+  id           Int       @id @default(autoincrement())
+  username     String    @unique
+  passwordHash String    @map("password_hash")
+  nom          String?
+  role         String    @default("user") // admin : gestion des utilisateurs + tous les droits
+  roles        String[]  @default([])     // rôles métier : gerant, administration, technique, atelier, finance
+  actif       Boolean   @default(true)
+  dernierLogin DateTime? @map("dernier_login")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@map("utilisateurs")
+}
+
+// ─────────────────────────── Fichiers (MinIO) ───────────────────────────
+
+model CommandeFichier {
+  id           Int      @id @default(autoincrement())
+  commandeId   Int      @map("commande_id")
+  nomOriginal  String   @map("nom_original")
+  cleStockage  String   @unique @map("cle_stockage")
+  taille       BigInt   @default(0)
+  contentType  String?  @map("content_type")
+  deposePar    String?  @map("depose_par")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  commande     Commande @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+
+  @@index([commandeId], map: "idx_commande_fichiers_commande")
+  @@map("commande_fichiers")
+}

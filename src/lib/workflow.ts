@@ -1,0 +1,669 @@
+// CHIP7 — Moteur de la procédure de gestion des commandes (CHIP7-PROC-CMD-001)
+//
+// Source unique pour : statuts, phases, étapes, actions (transitions), conditions
+// bloquantes, rôles autorisés (matrice RACI) et dates renseignées à chaque passage.
+// Tout est pur (aucun accès base) pour être testable et partagé client / serveur.
+
+// ─────────────────────────── Rôles ───────────────────────────
+
+export const ROLES = ["gerant", "administration", "technique", "atelier", "finance"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const ROLE_LABELS: Record<Role, string> = {
+  gerant: "Gérant",
+  administration: "Administration",
+  technique: "Service technique",
+  atelier: "Atelier",
+  finance: "Finance",
+};
+
+/** Garde uniquement les rôles connus (saisie utilisateur). */
+export function rolesValides(v: unknown): Role[] {
+  return Array.isArray(v) ? ROLES.filter((r) => v.includes(r)) : [];
+}
+
+// ─────────────────────────── Statuts ───────────────────────────
+
+export const STATUTS = {
+  RECUE: "Reçue",
+  DEVIS_ENVOYE: "Devis envoyé",
+  CONFIRMEE: "Confirmée",
+  EN_PRODUCTION: "En production",
+  PRETE_LIVRAISON: "Prête pour livraison",
+  BL_EMIS: "Bon de livraison émis",
+  EXPEDIEE: "Expédiée",
+  LIVREE: "Livrée",
+  CLOTUREE: "Clôturée — soldée",
+  ANNULEE: "Annulée",
+} as const;
+
+export type Statut = (typeof STATUTS)[keyof typeof STATUTS];
+
+export const STATUTS_COMMANDE: Statut[] = Object.values(STATUTS);
+
+export type Phase = "Commerciale" | "Technique" | "Production" | "Logistique" | "Clôture";
+
+export const STATUT_INFO: Record<Statut, { phase: Phase | null; badge: string; couleur: string; description: string }> = {
+  [STATUTS.RECUE]: { phase: "Commerciale", badge: "badge-info", couleur: "#00A4E4", description: "Commande enregistrée, en attente de devis" },
+  [STATUTS.DEVIS_ENVOYE]: { phase: "Commerciale", badge: "badge-system", couleur: "#1b5e9e", description: "Devis validé par le gérant et envoyé au client" },
+  [STATUTS.CONFIRMEE]: { phase: "Technique", badge: "badge-warning", couleur: "#FFD700", description: "Le client a accepté le devis — dossier au service technique" },
+  [STATUTS.EN_PRODUCTION]: { phase: "Production", badge: "badge-priority", couleur: "#E4007F", description: "La forme de découpe est en cours de fabrication" },
+  [STATUTS.PRETE_LIVRAISON]: { phase: "Production", badge: "badge-warning", couleur: "#FFA500", description: "Production terminée, transférée à l'administration" },
+  [STATUTS.BL_EMIS]: { phase: "Logistique", badge: "badge-system", couleur: "#6c757d", description: "Bon de livraison créé, en attente de retrait ou d'expédition" },
+  [STATUTS.EXPEDIEE]: { phase: "Logistique", badge: "badge-system", couleur: "#9b59b6", description: "Forme remise au livreur" },
+  [STATUTS.LIVREE]: { phase: "Logistique", badge: "badge-success", couleur: "#22c55e", description: "Forme reçue par le client (retrait ou livraison)" },
+  [STATUTS.CLOTUREE]: { phase: "Clôture", badge: "badge-success", couleur: "#15803d", description: "Archivée + tracé + règlement encaissé" },
+  [STATUTS.ANNULEE]: { phase: null, badge: "badge-danger", couleur: "#d63838", description: "Commande refusée par le client ou abandonnée" },
+};
+
+/** Commandes « en cours » au sens du KPI : tout ce qui n'est ni clôturé ni annulé. */
+export const STATUTS_NON_CLOTURES: Statut[] = STATUTS_COMMANDE.filter(
+  (s) => s !== STATUTS.CLOTUREE && s !== STATUTS.ANNULEE
+);
+
+/** Commandes dont la forme est sortie (ou abandonnée) : plus de travail interne à suivre. */
+export const STATUTS_SORTIS: Statut[] = [STATUTS.LIVREE, STATUTS.CLOTUREE, STATUTS.ANNULEE];
+
+/** Statuts de l'ancienne application / du fichier Excel → nouveaux statuts. */
+export const STATUTS_ANCIENS: Record<string, Statut> = {
+  Nouveau: STATUTS.RECUE,
+  "En attente technique": STATUTS.CONFIRMEE,
+  "En production": STATUTS.EN_PRODUCTION,
+  "En attente récupération": STATUTS.PRETE_LIVRAISON,
+  "En logistique": STATUTS.PRETE_LIVRAISON,
+  Livrée: STATUTS.LIVREE,
+  Soldé: STATUTS.CLOTUREE,
+};
+
+// ─────────────────────────── Étapes (1 à 11) ───────────────────────────
+
+export const ETAPES: { num: number; titre: string; phase: Phase; roles: Role[] }[] = [
+  { num: 1, titre: "Réception commande", phase: "Commerciale", roles: ["administration"] },
+  { num: 2, titre: "Devis — validation gérant", phase: "Commerciale", roles: ["technique", "gerant"] },
+  { num: 3, titre: "Envoi devis client", phase: "Commerciale", roles: ["administration"] },
+  { num: 4, titre: "Confirmation client", phase: "Commerciale", roles: ["administration"] },
+  { num: 5, titre: "Service technique", phase: "Technique", roles: ["technique"] },
+  { num: 6, titre: "Production", phase: "Production", roles: ["atelier"] },
+  { num: 7, titre: "Transfert atelier → admin", phase: "Production", roles: ["atelier", "administration"] },
+  { num: 8, titre: "Bon de livraison", phase: "Logistique", roles: ["administration"] },
+  { num: 9, titre: "Retrait ou livraison", phase: "Logistique", roles: ["administration"] },
+  { num: 10, titre: "Coordination livreur", phase: "Logistique", roles: ["administration"] },
+  { num: 11, titre: "Archivage et clôture", phase: "Clôture", roles: ["finance", "gerant"] },
+];
+
+// ─────────────────────────── Dossier (état évalué) ───────────────────────────
+
+type DateLike = Date | string | null | undefined;
+
+export interface Dossier {
+  statut: string;
+  origine: string;
+  typeEntree: string;
+  avecFacture: boolean;
+  clientId: number | null;
+  prix: number;
+  reste: number;
+  reference: string | null;
+  nbFichiers: number;
+  accuseEnvoyeLe?: DateLike;
+  devisValideLe?: DateLike;
+  dateDevisEnvoye?: DateLike;
+  dateConfirmation?: DateLike;
+  traceValideLe?: DateLike;
+  traceValideClientLe?: DateLike;
+  dateFinProduction?: DateLike;
+  controleQualiteLe?: DateLike;
+  modeReception?: string | null;
+  livreurNom?: string | null;
+  recuParNom?: string | null;
+  blSigneLe?: DateLike;
+}
+
+export const CAS_B = "MODELE_A_CONVERTIR";
+export const estCasB = (d: Pick<Dossier, "typeEntree">) => d.typeEntree === CAS_B;
+const estImport = (d: Dossier) => d.origine === "IMPORT";
+const fait = (v: DateLike) => v !== null && v !== undefined && v !== "";
+
+/** Étape courante (1 à 11), 12 quand la commande est clôturée, 0 si annulée. */
+export function etapeCourante(d: Dossier): number {
+  switch (d.statut) {
+    case STATUTS.RECUE:
+      return fait(d.devisValideLe) ? 3 : fait(d.accuseEnvoyeLe) ? 2 : 1;
+    case STATUTS.DEVIS_ENVOYE:
+      return 4;
+    case STATUTS.CONFIRMEE:
+      return 5;
+    case STATUTS.EN_PRODUCTION:
+      return fait(d.dateFinProduction) ? 7 : 6;
+    case STATUTS.PRETE_LIVRAISON:
+      return 8;
+    case STATUTS.BL_EMIS:
+      return 9;
+    case STATUTS.EXPEDIEE:
+      return 10;
+    case STATUTS.LIVREE:
+      return 11;
+    case STATUTS.CLOTUREE:
+      return 12;
+    default:
+      return 0;
+  }
+}
+
+// ─────────────────────────── Actions ───────────────────────────
+
+export type ValeurChamp = string | number | boolean;
+export type Saisie = Record<string, ValeurChamp | undefined>;
+
+export interface Champ {
+  cle: string;
+  label: string;
+  type: "text" | "textarea" | "select" | "checkbox" | "number";
+  requis?: boolean;
+  options?: { value: string; label: string }[];
+  aide?: string;
+}
+
+export interface Condition {
+  label: string;
+  ok: boolean;
+}
+
+export interface Contexte {
+  maintenant: Date;
+  par: string;
+}
+
+export interface ActionDef {
+  id: string;
+  label: string;
+  description: string;
+  etape: number;
+  de: Statut[];
+  /** Statut atteint ; absent = action de saisie qui ne change pas le statut. */
+  vers?: Statut;
+  roles: Role[];
+  variante?: "default" | "outline" | "destructive";
+  visible?: (d: Dossier) => boolean;
+  champs?: Champ[];
+  conditions?: (d: Dossier) => Condition[];
+  /** Champs Prisma `Commande` à écrire (hors statut). */
+  effets?: (d: Dossier, s: Saisie, ctx: Contexte) => Record<string, unknown>;
+  /** Commentaire de l'historique. */
+  commentaire?: (d: Dossier, s: Saisie) => string;
+}
+
+const CANAUX = ["Email", "WhatsApp", "Téléphone", "Sur place"].map((c) => ({ value: c, label: c }));
+const MODES_RECEPTION = [
+  { value: "RETRAIT", label: "Retrait par le client" },
+  { value: "LIVRAISON", label: "Livraison par un livreur" },
+];
+
+const txt = (s: Saisie, k: string) => String(s[k] ?? "").trim();
+const motif: Champ = { cle: "motif", label: "Motif", type: "textarea", requis: true };
+
+/** Conditions de clôture — « règle d'or » (section 11 du document). */
+function conditionsCloture(d: Dossier): Condition[] {
+  const conds: Condition[] = [
+    { label: "Bon de livraison signé", ok: fait(d.blSigneLe) || estImport(d) },
+    {
+      label: "Tracé archivé (référence technique + fichier)",
+      ok: (!!d.reference && d.nbFichiers > 0) || estImport(d),
+    },
+    { label: "Solde financier encaissé (reste à payer = 0)", ok: d.reste <= 0.004 },
+  ];
+  return conds;
+}
+
+export const ACTIONS: ActionDef[] = [
+  // ── Étape 1 — réception ──
+  {
+    id: "accuser_reception",
+    label: "Accusé de réception envoyé",
+    description: "Le client a reçu son numéro de commande.",
+    etape: 1,
+    de: [STATUTS.RECUE],
+    roles: ["administration"],
+    variante: "outline",
+    visible: (d) => !fait(d.accuseEnvoyeLe),
+    champs: [{ cle: "canal", label: "Canal", type: "select", requis: true, options: CANAUX }],
+    effets: (_d, s, ctx) => ({ accuseEnvoyeLe: ctx.maintenant, accuseCanal: txt(s, "canal") }),
+    commentaire: (_d, s) => `Accusé de réception envoyé (${txt(s, "canal")})`,
+  },
+  // ── Étape 2 — devis validé par le gérant ──
+  {
+    id: "valider_devis",
+    label: "Valider le devis",
+    description: "Le gérant valide le montant et le délai de production.",
+    etape: 2,
+    de: [STATUTS.RECUE],
+    roles: ["gerant"],
+    visible: (d) => !fait(d.devisValideLe),
+    champs: [
+      { cle: "montant", label: "Montant du devis (DA)", type: "number", requis: true },
+      { cle: "delaiProductionJ", label: "Délai de production estimé (jours)", type: "number" },
+    ],
+    conditions: (d) => [{ label: "Client identifié", ok: d.clientId !== null }],
+    effets: (_d, s, ctx) => ({
+      prixChip7: Number(s.montant),
+      delaiProductionJ: s.delaiProductionJ ? Number(s.delaiProductionJ) : null,
+      devisValideLe: ctx.maintenant,
+      devisValidePar: ctx.par,
+    }),
+    commentaire: (_d, s) => `Devis validé par le gérant : ${Number(s.montant)} DA`,
+  },
+  // ── Étape 3 — envoi du devis ──
+  {
+    id: "envoyer_devis",
+    label: "Devis envoyé au client",
+    description: "Le devis validé a été transmis au client.",
+    etape: 3,
+    de: [STATUTS.RECUE],
+    vers: STATUTS.DEVIS_ENVOYE,
+    roles: ["administration", "gerant"],
+    champs: [{ cle: "canal", label: "Canal d'envoi", type: "select", requis: true, options: CANAUX }],
+    conditions: (d) => [
+      { label: "Devis validé par le gérant", ok: fait(d.devisValideLe) },
+      { label: "Montant du devis supérieur à 0", ok: d.prix > 0 },
+    ],
+    effets: (_d, s, ctx) => ({ dateDevisEnvoye: ctx.maintenant, canalDevis: txt(s, "canal") }),
+    commentaire: (_d, s) => `Devis envoyé au client (${txt(s, "canal")})`,
+  },
+  // ── Étape 4 — réponse du client ──
+  {
+    id: "confirmer",
+    label: "Client a accepté",
+    description: "Point de non-retour commercial : le dossier part au service technique.",
+    etape: 4,
+    de: [STATUTS.DEVIS_ENVOYE],
+    vers: STATUTS.CONFIRMEE,
+    roles: ["administration"],
+    champs: [
+      {
+        cle: "preuve",
+        label: "Preuve de confirmation",
+        type: "textarea",
+        requis: true,
+        aide: "Capture WhatsApp, email ou bon de commande signé (déposez aussi le fichier dans la commande).",
+      },
+    ],
+    effets: (_d, s, ctx) => ({
+      dateConfirmation: ctx.maintenant,
+      dateReceptionTechnique: ctx.maintenant,
+      preuveConfirmation: txt(s, "preuve"),
+    }),
+    commentaire: (_d, s) => `Confirmation client : ${txt(s, "preuve")}`,
+  },
+  {
+    id: "negocier",
+    label: "Négociation / modification",
+    description: "Retour à l'étape 2 : le devis doit être ajusté puis revalidé par le gérant.",
+    etape: 4,
+    de: [STATUTS.DEVIS_ENVOYE],
+    vers: STATUTS.RECUE,
+    roles: ["administration"],
+    variante: "outline",
+    champs: [motif],
+    effets: () => ({ devisValideLe: null, devisValidePar: null, dateDevisEnvoye: null }),
+    commentaire: (_d, s) => `Négociation : ${txt(s, "motif")}`,
+  },
+  {
+    id: "refuser",
+    label: "Client a refusé",
+    description: "La commande est clôturée comme « Annulée — non confirmée ».",
+    etape: 4,
+    de: [STATUTS.DEVIS_ENVOYE],
+    vers: STATUTS.ANNULEE,
+    roles: ["administration"],
+    variante: "destructive",
+    champs: [motif],
+    effets: (_d, s, ctx) => ({
+      dateAnnulation: ctx.maintenant,
+      motifAnnulation: `Non confirmée — ${txt(s, "motif")}`,
+    }),
+    commentaire: (_d, s) => `Annulée — non confirmée : ${txt(s, "motif")}`,
+  },
+  // ── Étape 5 — service technique ──
+  {
+    id: "definir_reference",
+    label: "Attribuer la référence",
+    description: "Référence commande attribuée par le service technique.",
+    etape: 5,
+    de: [STATUTS.RECUE, STATUTS.DEVIS_ENVOYE, STATUTS.CONFIRMEE, STATUTS.EN_PRODUCTION],
+    roles: ["technique"],
+    variante: "outline",
+    champs: [{ cle: "reference", label: "Référence", type: "text", requis: true }],
+    effets: (_d, s) => ({ codeFichier: txt(s, "reference") }),
+    commentaire: (d, s) =>
+      d.reference ? `Référence modifiée : ${d.reference} → ${txt(s, "reference")}` : `Référence attribuée : ${txt(s, "reference")}`,
+  },
+  {
+    id: "valider_trace",
+    label: "Tracé validé (technique)",
+    description: "Cas A : tracé client vérifié. Cas B : modèle converti en tracé exploitable.",
+    etape: 5,
+    de: [STATUTS.CONFIRMEE],
+    roles: ["technique"],
+    visible: (d) => !fait(d.traceValideLe),
+    champs: [{ cle: "commentaire", label: "Commentaire (corrections, format, machine…)", type: "textarea" }],
+    conditions: (d) => [
+      { label: estCasB(d) ? "Tracé converti déposé dans les fichiers" : "Fichier de tracé présent", ok: d.nbFichiers > 0 },
+    ],
+    effets: (_d, _s, ctx) => ({ traceValideLe: ctx.maintenant, traceValidePar: ctx.par }),
+    commentaire: (_d, s) => ["Tracé validé par le service technique", txt(s, "commentaire")].filter(Boolean).join(" — "),
+  },
+  {
+    id: "valider_trace_client",
+    label: "Tracé validé par le client",
+    description: "Cas B : le tracé converti a été présenté au client et accepté (le prix reste celui du devis).",
+    etape: 5,
+    de: [STATUTS.CONFIRMEE],
+    roles: ["technique", "administration"],
+    visible: (d) => estCasB(d) && !fait(d.traceValideClientLe),
+    champs: [{ cle: "preuve", label: "Preuve de validation client", type: "textarea", requis: true }],
+    conditions: (d) => [{ label: "Tracé converti validé par le service technique", ok: fait(d.traceValideLe) }],
+    effets: (_d, s, ctx) => ({ traceValideClientLe: ctx.maintenant, traceValideClientPreuve: txt(s, "preuve") }),
+    commentaire: (_d, s) => `Tracé converti validé par le client : ${txt(s, "preuve")}`,
+  },
+  {
+    id: "lancer_production",
+    label: "Lancer la production",
+    description: "Transmission du tracé validé à l'atelier avec l'ordre de production.",
+    etape: 5,
+    de: [STATUTS.CONFIRMEE],
+    vers: STATUTS.EN_PRODUCTION,
+    roles: ["technique"],
+    conditions: (d) => {
+      const conds: Condition[] = [
+        { label: "Référence commande attribuée", ok: !!d.reference },
+        { label: "Tracé validé par le service technique", ok: fait(d.traceValideLe) },
+      ];
+      if (estCasB(d)) conds.push({ label: "Tracé converti validé par le client (cas B)", ok: fait(d.traceValideClientLe) });
+      return conds;
+    },
+    effets: (_d, _s, ctx) => ({ dateProduction: ctx.maintenant }),
+    commentaire: () => "Production lancée",
+  },
+  // ── Étape 6 — production ──
+  {
+    id: "fin_production",
+    label: "Fin de production",
+    description: "Forme conforme au tracé, contrôle dimensionnel validé, numéro gravé/étiqueté.",
+    etape: 6,
+    de: [STATUTS.EN_PRODUCTION],
+    roles: ["atelier"],
+    visible: (d) => !fait(d.dateFinProduction),
+    champs: [
+      { cle: "controle", label: "Contrôle qualité effectué et conforme", type: "checkbox", requis: true },
+      { cle: "identification", label: "Numéro de commande gravé / étiqueté sur la forme", type: "checkbox", requis: true },
+      { cle: "commentaire", label: "Commentaire", type: "textarea" },
+    ],
+    effets: (_d, _s, ctx) => ({
+      dateFinProduction: ctx.maintenant,
+      controleQualiteLe: ctx.maintenant,
+      controleQualitePar: ctx.par,
+    }),
+    commentaire: (_d, s) => ["Fin de production — contrôle qualité OK", txt(s, "commentaire")].filter(Boolean).join(" — "),
+  },
+  {
+    id: "signaler_anomalie",
+    label: "Signaler une anomalie",
+    description: "Défaut ou non-conformité : reprise ou refabrication, délai réévalué.",
+    etape: 6,
+    de: [STATUTS.EN_PRODUCTION],
+    roles: ["atelier", "technique"],
+    variante: "outline",
+    champs: [
+      { cle: "description", label: "Description de l'anomalie", type: "textarea", requis: true },
+      {
+        cle: "traitement",
+        label: "Traitement",
+        type: "select",
+        requis: true,
+        options: [
+          { value: "Reprise", label: "Reprise" },
+          { value: "Refabrication", label: "Refabrication" },
+        ],
+      },
+    ],
+    // Une anomalie annule une fin de production déjà déclarée
+    effets: () => ({ dateFinProduction: null, controleQualiteLe: null, controleQualitePar: null }),
+    commentaire: (_d, s) => `Anomalie (${txt(s, "traitement")}) : ${txt(s, "description")}`,
+  },
+  // ── Étape 7 — transfert atelier → administration ──
+  {
+    id: "receptionner",
+    label: "Réceptionner la forme",
+    description: "L'administration reçoit la forme et la stocke en zone d'expédition.",
+    etape: 7,
+    de: [STATUTS.EN_PRODUCTION],
+    vers: STATUTS.PRETE_LIVRAISON,
+    roles: ["administration", "atelier"],
+    champs: [
+      { cle: "verification", label: "Numéro de commande vérifié sur la forme", type: "checkbox", requis: true },
+      { cle: "emplacement", label: "Emplacement de stockage", type: "text" },
+    ],
+    conditions: (d) => [
+      { label: "Fin de production déclarée", ok: fait(d.dateFinProduction) },
+      { label: "Contrôle qualité validé", ok: fait(d.controleQualiteLe) },
+    ],
+    effets: (_d, _s, ctx) => ({ dateRecuperation: ctx.maintenant }),
+    commentaire: (_d, s) => ["Forme réceptionnée par l'administration", txt(s, "emplacement")].filter(Boolean).join(" — "),
+  },
+  // ── Étape 8 — bon de livraison ──
+  {
+    id: "emettre_bl",
+    label: "Émettre le bon de livraison",
+    description: "Document de sortie officiel — choix du mode de réception.",
+    etape: 8,
+    de: [STATUTS.PRETE_LIVRAISON],
+    vers: STATUTS.BL_EMIS,
+    roles: ["administration"],
+    champs: [
+      { cle: "mode", label: "Mode de réception", type: "select", requis: true, options: MODES_RECEPTION },
+      { cle: "adresse", label: "Adresse de livraison (si livraison)", type: "textarea" },
+    ],
+    effets: (_d, s, ctx) => ({
+      dateLogistique: ctx.maintenant,
+      modeReception: txt(s, "mode"),
+      adresseLivraison: txt(s, "adresse") || null,
+    }),
+    commentaire: (_d, s) => `Bon de livraison émis — ${txt(s, "mode") === "RETRAIT" ? "retrait client" : "livraison"}`,
+  },
+  // ── Étape 9 — branchement logistique ──
+  {
+    id: "changer_mode",
+    label: "Changer le mode de réception",
+    description: "Passer de la livraison au retrait (ou l'inverse).",
+    etape: 9,
+    de: [STATUTS.BL_EMIS],
+    roles: ["administration"],
+    variante: "outline",
+    champs: [
+      { cle: "mode", label: "Mode de réception", type: "select", requis: true, options: MODES_RECEPTION },
+      { cle: "adresse", label: "Adresse de livraison (si livraison)", type: "textarea" },
+    ],
+    effets: (_d, s) => ({ modeReception: txt(s, "mode"), adresseLivraison: txt(s, "adresse") || null }),
+    commentaire: (_d, s) => `Mode de réception : ${txt(s, "mode") === "RETRAIT" ? "retrait client" : "livraison"}`,
+  },
+  {
+    id: "remettre_client",
+    label: "Remis au client (retrait)",
+    description: "Remise contre signature du bon de livraison.",
+    etape: 9,
+    de: [STATUTS.BL_EMIS],
+    vers: STATUTS.LIVREE,
+    roles: ["administration"],
+    visible: (d) => d.modeReception === "RETRAIT",
+    champs: [
+      { cle: "recuPar", label: "Reçu par (nom)", type: "text", requis: true },
+      { cle: "blSigne", label: "Bon de livraison signé (mention « Retrait client »)", type: "checkbox", requis: true },
+      { cle: "procuration", label: "Retiré par un tiers — procuration écrite reçue", type: "checkbox" },
+    ],
+    conditions: (d) => [{ label: "Mode de réception : retrait client", ok: d.modeReception === "RETRAIT" }],
+    effets: (_d, s, ctx) => ({ dateLivraison: ctx.maintenant, recuParNom: txt(s, "recuPar"), blSigneLe: ctx.maintenant }),
+    commentaire: (_d, s) =>
+      `Livrée — retrait client, reçu par ${txt(s, "recuPar")}${s.procuration ? " (procuration)" : ""}`,
+  },
+  // ── Étape 10 — livreur ──
+  {
+    id: "expedier",
+    label: "Remis au livreur",
+    description: "Le livreur a pris en charge la forme avec le BL original + un exemplaire à faire signer.",
+    etape: 10,
+    de: [STATUTS.BL_EMIS],
+    vers: STATUTS.EXPEDIEE,
+    roles: ["administration"],
+    visible: (d) => d.modeReception === "LIVRAISON",
+    champs: [
+      { cle: "livreur", label: "Livreur (nom / entreprise)", type: "text", requis: true },
+      { cle: "creneau", label: "Créneau de livraison", type: "text" },
+    ],
+    conditions: (d) => [{ label: "Mode de réception : livraison", ok: d.modeReception === "LIVRAISON" }],
+    effets: (_d, s, ctx) => ({
+      dateExpedition: ctx.maintenant,
+      livreurNom: txt(s, "livreur"),
+      creneauLivraison: txt(s, "creneau") || null,
+    }),
+    commentaire: (_d, s) => `Expédiée — livreur : ${txt(s, "livreur")}`,
+  },
+  {
+    id: "confirmer_livraison",
+    label: "Livraison confirmée",
+    description: "Le livreur a confirmé la réception et rapporté le BL signé.",
+    etape: 10,
+    de: [STATUTS.EXPEDIEE],
+    vers: STATUTS.LIVREE,
+    roles: ["administration"],
+    champs: [
+      { cle: "recuPar", label: "Reçu par (nom)", type: "text", requis: true },
+      { cle: "blSigne", label: "Bon de livraison signé retourné par le livreur", type: "checkbox", requis: true },
+      { cle: "preuve", label: "Preuve de livraison (photo, accusé du livreur…)", type: "textarea" },
+    ],
+    effets: (_d, s, ctx) => ({
+      dateLivraison: ctx.maintenant,
+      recuParNom: txt(s, "recuPar"),
+      blSigneLe: ctx.maintenant,
+      preuveLivraison: txt(s, "preuve") || null,
+    }),
+    commentaire: (_d, s) => `Livrée — reçu par ${txt(s, "recuPar")}`,
+  },
+  {
+    id: "echec_livraison",
+    label: "Échec de livraison",
+    description: "Client absent, adresse erronée, dommage : la forme revient, nouveau créneau à convenir.",
+    etape: 10,
+    de: [STATUTS.EXPEDIEE],
+    vers: STATUTS.BL_EMIS,
+    roles: ["administration"],
+    variante: "outline",
+    champs: [motif],
+    effets: () => ({ dateExpedition: null, creneauLivraison: null }),
+    commentaire: (_d, s) => `Échec de livraison : ${txt(s, "motif")}`,
+  },
+  // ── Étape 11 — clôture ──
+  {
+    id: "cloturer",
+    label: "Clôturer la commande",
+    description: "BL signé + tracé archivé + solde encaissé.",
+    etape: 11,
+    de: [STATUTS.LIVREE],
+    vers: STATUTS.CLOTUREE,
+    roles: ["finance", "gerant"],
+    conditions: conditionsCloture,
+    effets: (_d, _s, ctx) => ({ dateCloture: ctx.maintenant }),
+    commentaire: () => "Commande clôturée — soldée",
+  },
+  // ── Hors flux ──
+  {
+    id: "annuler",
+    label: "Annuler la commande",
+    description: "Commande abandonnée (décision du gérant).",
+    etape: 0,
+    de: [
+      STATUTS.RECUE,
+      STATUTS.DEVIS_ENVOYE,
+      STATUTS.CONFIRMEE,
+      STATUTS.EN_PRODUCTION,
+      STATUTS.PRETE_LIVRAISON,
+      STATUTS.BL_EMIS,
+    ],
+    vers: STATUTS.ANNULEE,
+    roles: ["gerant"],
+    variante: "destructive",
+    champs: [motif],
+    effets: (_d, s, ctx) => ({ dateAnnulation: ctx.maintenant, motifAnnulation: txt(s, "motif") }),
+    commentaire: (_d, s) => `Annulée : ${txt(s, "motif")}`,
+  },
+  {
+    id: "forcer",
+    label: "Forcer le statut",
+    description: "Correction exceptionnelle, tracée dans l'historique.",
+    etape: 0,
+    de: STATUTS_COMMANDE,
+    roles: ["gerant"],
+    variante: "outline",
+    champs: [
+      {
+        cle: "statut",
+        label: "Nouveau statut",
+        type: "select",
+        requis: true,
+        options: STATUTS_COMMANDE.map((s) => ({ value: s, label: s })),
+      },
+      motif,
+    ],
+    commentaire: (d, s) => `Statut forcé (${d.statut} → ${txt(s, "statut")}) : ${txt(s, "motif")}`,
+  },
+];
+
+export function getAction(id: string): ActionDef | undefined {
+  return ACTIONS.find((a) => a.id === id);
+}
+
+/** Statut visé par l'action (l'action « forcer » le lit dans la saisie). */
+export function statutCible(action: ActionDef, s: Saisie): Statut | undefined {
+  if (action.id === "forcer") {
+    const v = txt(s, "statut");
+    return (STATUTS_COMMANDE as string[]).includes(v) ? (v as Statut) : undefined;
+  }
+  return action.vers;
+}
+
+/** Actions proposées pour ce dossier (avant filtrage par rôle). */
+export function actionsDisponibles(d: Dossier): ActionDef[] {
+  return ACTIONS.filter(
+    (a) => (a.de as string[]).includes(d.statut) && (a.visible ? a.visible(d) : true)
+  );
+}
+
+export function peutAgir(action: ActionDef, roles: readonly string[], estAdmin: boolean): boolean {
+  return estAdmin || action.roles.some((r) => roles.includes(r));
+}
+
+/** Contrôle complet d'une action : statut de départ, champs obligatoires, conditions bloquantes. */
+export function verifier(action: ActionDef, d: Dossier, s: Saisie): { ok: boolean; erreurs: string[] } {
+  const erreurs: string[] = [];
+  if (!(action.de as string[]).includes(d.statut)) {
+    erreurs.push(`Action « ${action.label} » impossible depuis le statut « ${d.statut} »`);
+  }
+  if (action.visible && !action.visible(d)) {
+    erreurs.push(`Action « ${action.label} » non applicable à cette commande`);
+  }
+  for (const c of action.champs ?? []) {
+    if (!c.requis) continue;
+    const v = s[c.cle];
+    const manquant =
+      c.type === "checkbox"
+        ? v !== true
+        : c.type === "number"
+          ? !(Number(v) > 0)
+          : !String(v ?? "").trim() || (c.options ? !c.options.some((o) => o.value === String(v)) : false);
+    if (manquant) erreurs.push(c.type === "checkbox" ? `À confirmer : ${c.label}` : `Champ obligatoire : ${c.label}`);
+  }
+  if (action.id === "forcer" && !statutCible(action, s)) erreurs.push("Statut inconnu");
+  for (const c of action.conditions?.(d) ?? []) {
+    if (!c.ok) erreurs.push(`Condition non remplie : ${c.label}`);
+  }
+  return { ok: erreurs.length === 0, erreurs };
+}

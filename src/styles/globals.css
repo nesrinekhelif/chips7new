@@ -1,0 +1,191 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* ── CMYK Design System — Light Theme ── */
+    /* Background & Surfaces */
+    --background: 24 33 98%;          /* #FCF9F8 */
+    --foreground: 0 0% 11%;            /* #1C1B1B */
+    --card: 0 0% 100%;                /* #FFFFFF */
+    --card-foreground: 0 0% 11%;      /* #1C1B1B */
+
+    /* Primary — Cyan */
+    --primary: 199 100% 45%;          /* #00A4E4 */
+    --primary-foreground: 0 0% 100%;  /* #FFFFFF */
+    --primary-container: 199 100% 89%; /* #C7E7FF */
+    --primary-container-foreground: 199 100% 15%; /* #001E2E */
+
+    /* Secondary — Magenta */
+    --secondary: 329 100% 45%;       /* #E4007F */
+    --secondary-foreground: 0 0% 100%;
+    --secondary-container: 329 100% 89%; /* #FFD9E3 */
+    --secondary-container-foreground: 329 100% 12%;
+
+    /* Tertiary — Yellow */
+    --tertiary: 47 100% 40%;          /* #E9C400 */
+    --tertiary-foreground: 0 0% 100%;
+
+    /* Destructive / Error */
+    --destructive: 0 68% 42%;         /* #BA1A1A */
+    --destructive-foreground: 0 0% 100%;
+
+    /* Muted & Accent */
+    --muted: 0 0% 93%;                /* #E5E2E1 */
+    --muted-foreground: 200 8% 34%;   /* #3E4850 */
+    --accent: 0 0% 95%;
+    --accent-foreground: 0 0% 11%;
+
+    /* Borders & Inputs */
+    --border: 210 20% 87%;            /* #CBD5E1 (border-strong) */
+    --input: 210 20% 87%;
+    --ring: 199 100% 45%;             /* Cyan focus ring */
+
+    /* Radius */
+    --radius: 0.5rem;                 /* 8px base */
+  }
+
+  .dark {
+    --background: 0 0% 9%;            /* #121212 ink */
+    --foreground: 0 0% 96%;
+    --card: 0 0% 12%;
+    --card-foreground: 0 0% 96%;
+    --primary: 199 100% 50%;
+    --primary-foreground: 0 0% 100%;
+    --primary-container: 199 80% 20%;
+    --primary-container-foreground: 199 100% 90%;
+    --secondary: 329 100% 50%;
+    --secondary-foreground: 0 0% 100%;
+    --secondary-container: 329 50% 25%;
+    --secondary-container-foreground: 329 100% 90%;
+    --tertiary: 47 100% 55%;
+    --tertiary-foreground: 0 0% 9%;
+    --destructive: 0 62% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --muted: 0 0% 18%;
+    --muted-foreground: 0 0% 65%;
+    --accent: 0 0% 18%;
+    --accent-foreground: 0 0% 96%;
+    --border: 0 0% 25%;
+    --input: 0 0% 25%;
+    --ring: 199 100% 50%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+@layer components {
+  /* CMYK Registration Header — 4-color top border */
+  .cmyk-border-top {
+    @apply relative;
+  }
+  .cmyk-border-top::before {
+    content: "";
+    @apply absolute top-0 left-0 right-0 h-[2px] flex;
+    background: linear-gradient(
+      to right,
+      #00a4e4 0%, #00a4e4 25%,
+      #e4007f 25%, #e4007f 50%,
+      #ffd700 50%, #ffd700 75%,
+      #121212 75%, #121212 100%
+    );
+  }
+
+  /* Status badge variants */
+  .badge-info {
+    background: #e6f6fc;
+    color: #007aa8;
+    border: 1px solid #bae7f8;
+  }
+  .badge-priority {
+    background: #fce6f2;
+    color: #b00062;
+    border: 1px solid #f7bcd9;
+  }
+  .badge-warning {
+    background: #fffbea;
+    color: #8a7300;
+    border: 1px solid #ffe885;
+  }
+  .badge-system {
+    background: #f1f5f9;
+    color: #121212;
+    border: 1px solid #e2e8f0;
+  }
+  .badge-success {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+  }
+  .badge-danger {
+    background: #fef2f2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+  }
+  .badge-neutral {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+  }
+
+  .dark .badge-info {
+    background: hsl(199 80% 20%);
+    color: hsl(199 100% 80%);
+    border-color: hsl(199 80% 30%);
+  }
+  .dark .badge-priority {
+    background: hsl(329 50% 25%);
+    color: hsl(329 100% 85%);
+    border-color: hsl(329 50% 35%);
+  }
+  .dark .badge-warning {
+    background: hsl(47 50% 20%);
+    color: hsl(47 100% 80%);
+    border-color: hsl(47 50% 30%);
+  }
+  .dark .badge-system {
+    background: hsl(0 0% 18%);
+    color: hsl(0 0% 80%);
+    border-color: hsl(0 0% 25%);
+  }
+  .dark .badge-success {
+    background: hsl(142 50% 20%);
+    color: hsl(142 60% 80%);
+    border-color: hsl(142 50% 30%);
+  }
+  .dark .badge-danger {
+    background: hsl(0 50% 25%);
+    color: hsl(0 80% 80%);
+    border-color: hsl(0 50% 35%);
+  }
+  .dark .badge-neutral {
+    background: hsl(0 0% 18%);
+    color: hsl(0 0% 70%);
+    border-color: hsl(0 0% 25%);
+  }
+
+  /* Scrollbar */
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: hsl(var(--muted-foreground) / 0.3);
+    border-radius: 9999px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    background: hsl(var(--muted-foreground) / 0.5);
+  }
+}
