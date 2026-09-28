@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { route } from "@/lib/api";
 import { uploadFile, isConfigured } from "@/lib/storage";
+import { estTypeFichier, TYPES_FICHIER } from "@/lib/fichiers";
 
 export const GET = route<{ id: string }>(async ({ id }) => {
   const fichiers = await db.commandeFichier.findMany({
@@ -17,6 +18,7 @@ export const GET = route<{ id: string }>(async ({ id }) => {
       cle_stockage: f.cleStockage,
       taille: Number(f.taille),
       content_type: f.contentType,
+      type: f.type,
       depose_par: f.deposePar,
       created_at: f.createdAt,
     }))
@@ -39,6 +41,14 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   if (!file) {
     return NextResponse.json({ error: "Aucun fichier fourni" }, { status: 400 });
   }
+  // Type du fichier (lib/fichiers) : AUTRE par défaut
+  const type = String(formData.get("type") ?? "").trim() || "AUTRE";
+  if (!estTypeFichier(type)) {
+    return NextResponse.json(
+      { error: `Type de fichier inconnu : ${type} (attendu : ${TYPES_FICHIER.join(", ")})` },
+      { status: 400 }
+    );
+  }
 
   const buffer = Buffer.from(await file.arrayBuffer());
   const ext = file.name.split(".").pop() || "dat";
@@ -53,6 +63,7 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
       cleStockage: key,
       taille: BigInt(file.size),
       contentType: file.type || "application/octet-stream",
+      type,
       deposePar: session.user?.name || undefined,
     },
   });
@@ -64,7 +75,7 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   });
 
   return NextResponse.json(
-    { id: fichier.id, nomOriginal: fichier.nomOriginal, message: "Fichier uploadé" },
+    { id: fichier.id, nomOriginal: fichier.nomOriginal, type: fichier.type, message: "Fichier uploadé" },
     { status: 201 }
   );
 });

@@ -28,6 +28,7 @@ function dossier(p: Partial<Dossier> = {}): Dossier {
     reste: 0,
     reference: null,
     nbFichiers: 0,
+    fichiers: {},
     devisStatut: null,
     devisMontant: 0,
     devisNbLignes: 0,
@@ -91,21 +92,59 @@ describe("parcours complet — cas A, retrait client", () => {
     d = appliquer(d, "confirmer", { preuve: "Accord WhatsApp du 26/09" });
     expect(d.statut).toBe(STATUTS.CONFIRMEE);
     expect(d.devisStatut).toBe(DEVIS.ACCEPTE);
-    d = { ...d, nbFichiers: 1 };
+    d = { ...d, nbFichiers: 1, fichiers: { TRACE_CLIENT: 1 } };
     d = appliquer(d, "valider_trace");
-    d = appliquer(d, "lancer_production");
+    d = { ...d, nbFichiers: 2, fichiers: { TRACE_CLIENT: 1, FICHIER_MACHINE: 1 } };
+    d = appliquer(d, "lancer_production", { typeLame: "Lame 23,8 mm", matiereSupport: "Bois 18 mm" });
     expect(d.statut).toBe(STATUTS.EN_PRODUCTION);
     d = appliquer(d, "fin_production", { controle: true, identification: true });
-    d = appliquer(d, "receptionner", { verification: true });
+    d = appliquer(d, "receptionner", { verification: true, emplacement: "Zone expédition B" });
     expect(d.statut).toBe(STATUTS.PRETE_LIVRAISON);
     d = appliquer(d, "emettre_bl", { mode: "RETRAIT" });
     expect(d.statut).toBe(STATUTS.BL_EMIS);
-    d = appliquer(d, "remettre_client", { recuPar: "M. Client", blSigne: true });
+    d = appliquer(d, "planifier_retrait", { creneau: "Mardi 10 h" });
+    expect(d.statut).toBe(STATUTS.BL_EMIS);
+    d = { ...d, fichiers: { ...d.fichiers, BL_SIGNE: 1 } };
+    d = appliquer(d, "remettre_client", { recuPar: "M. Client", identiteVerifiee: true });
     expect(d.statut).toBe(STATUTS.LIVREE);
     d = { ...d, reste: 0 };
     d = appliquer(d, "cloturer");
     expect(d.statut).toBe(STATUTS.CLOTUREE);
     expect(etapeCourante(d)).toBe(12);
+  });
+});
+
+describe("parcours complet — cas B, livraison", () => {
+  it("modèle converti, livraison avec un échec puis une seconde tentative", () => {
+    let d = avecDevis({ typeEntree: CAS_B, accuseEnvoyeLe: T, fichiers: { MODELE: 1 } });
+    // Conversion avant le devis définitif : il faut le tracé converti, le modèle ne suffit pas
+    expect(verifier(action("valider_trace"), d, {}).ok).toBe(false);
+    d = { ...d, fichiers: { MODELE: 1, TRACE_CONVERTI: 1 } };
+    d = appliquer(d, "valider_trace");
+    d = appliquer(d, "soumettre_devis");
+    d = appliquer(d, "valider_devis");
+    d = appliquer(d, "envoyer_devis", { canal: "Email" });
+    d = appliquer(d, "confirmer", { preuve: "Bon de commande signé" });
+    d = appliquer(d, "valider_trace_client", { preuve: "Accord email" });
+    d = { ...d, fichiers: { ...d.fichiers, FICHIER_MACHINE: 1 } };
+    d = appliquer(d, "lancer_production", { typeLame: "Lame 23,8 mm", matiereSupport: "Bois 15 mm" });
+    d = appliquer(d, "fin_production", { controle: true, identification: true });
+    d = appliquer(d, "receptionner", { verification: true, emplacement: "Rack 3" });
+    expect(verifier(action("emettre_bl"), d, { mode: "LIVRAISON" }).ok).toBe(false);
+    d = appliquer(d, "emettre_bl", { mode: "LIVRAISON", adresse: "Zone industrielle, Oran" });
+    expect(d.modeReception).toBe("LIVRAISON");
+    d = appliquer(d, "expedier", { livreur: "Transports K", priseEnCharge: true });
+    expect(d.statut).toBe(STATUTS.EXPEDIEE);
+    d = appliquer(d, "echec_livraison", { motif: "Client absent" });
+    expect(d.statut).toBe(STATUTS.BL_EMIS);
+    d = appliquer(d, "expedier", { livreur: "Transports K", creneau: "Jeudi matin", priseEnCharge: true });
+    expect(verifier(action("confirmer_livraison"), d, { recuPar: "M. B", blSigne: true }).ok).toBe(false);
+    d = { ...d, fichiers: { ...d.fichiers, BL_SIGNE: 1 } };
+    d = appliquer(d, "confirmer_livraison", { recuPar: "M. B", blSigne: true });
+    expect(d.statut).toBe(STATUTS.LIVREE);
+    d = { ...d, reste: 0 };
+    d = appliquer(d, "cloturer");
+    expect(d.statut).toBe(STATUTS.CLOTUREE);
   });
 });
 
@@ -123,21 +162,25 @@ describe("conditions bloquantes", () => {
   });
 
   it("interdit de lancer la production sans tracé validé (plus de référence exigée)", () => {
-    const r = verifier(action("lancer_production"), dossier({ statut: STATUTS.CONFIRMEE }), {});
+    const op = { typeLame: "Lame 23,8 mm", matiereSupport: "Bois 18 mm" };
+    const machine = { FICHIER_MACHINE: 1 };
+    const r = verifier(action("lancer_production"), dossier({ statut: STATUTS.CONFIRMEE, fichiers: machine }), op);
     expect(r.ok).toBe(false);
     expect(r.erreurs).toHaveLength(1);
-    const d = dossier({ statut: STATUTS.CONFIRMEE, traceValideLe: T });
-    expect(verifier(action("lancer_production"), d, {}).ok).toBe(true);
+    const d = dossier({ statut: STATUTS.CONFIRMEE, traceValideLe: T, fichiers: machine });
+    expect(verifier(action("lancer_production"), d, op).ok).toBe(true);
   });
 
   it("cas B : exige la validation du tracé converti par le client", () => {
+    const op = { typeLame: "Lame 23,8 mm", matiereSupport: "Bois 18 mm" };
     const d = dossier({
       statut: STATUTS.CONFIRMEE,
       typeEntree: CAS_B,
       traceValideLe: T,
+      fichiers: { FICHIER_MACHINE: 1 },
     });
-    expect(verifier(action("lancer_production"), d, {}).ok).toBe(false);
-    expect(verifier(action("lancer_production"), { ...d, traceValideClientLe: T }, {}).ok).toBe(true);
+    expect(verifier(action("lancer_production"), d, op).ok).toBe(false);
+    expect(verifier(action("lancer_production"), { ...d, traceValideClientLe: T }, op).ok).toBe(true);
     expect(actionsDisponibles({ ...d, typeEntree: "TRACE_FOURNI" }).map((a) => a.id)).not.toContain(
       "valider_trace_client"
     );
@@ -150,7 +193,11 @@ describe("conditions bloquantes", () => {
 
   it("ne livre pas sans bon de livraison signé", () => {
     const d = dossier({ statut: STATUTS.BL_EMIS, modeReception: "RETRAIT" });
-    expect(verifier(action("remettre_client"), d, { recuPar: "X" }).ok).toBe(false);
+    const s = { recuPar: "X", identiteVerifiee: true };
+    const r = verifier(action("remettre_client"), d, s);
+    expect(r.ok).toBe(false);
+    expect(r.erreurs.join()).toContain("Bon de livraison signé déposé");
+    expect(verifier(action("remettre_client"), { ...d, fichiers: { BL_SIGNE: 1 } }, s).ok).toBe(true);
   });
 
   it("n'autorise le retrait que si le mode est retrait", () => {
@@ -165,6 +212,7 @@ describe("conditions bloquantes", () => {
       statut: STATUTS.LIVREE,
       blSigneLe: T,
       nbFichiers: 1,
+      fichiers: { TRACE_CLIENT: 1 },
       reste: 1200,
     });
     expect(verifier(action("cloturer"), d, {}).ok).toBe(false);
@@ -245,12 +293,14 @@ describe("devis", () => {
   });
 
   it("cas B : la conversion du tracé est possible dès la réception", () => {
-    const b = avecDevis({ typeEntree: CAS_B, nbFichiers: 1 });
+    const b = avecDevis({ typeEntree: CAS_B, nbFichiers: 1, fichiers: { TRACE_CONVERTI: 1 } });
     expect(actionsDisponibles(b).map((a) => a.id)).toContain("valider_trace");
     expect(appliquer(b, "valider_trace").traceValideLe).toBe(T);
     expect(actionsDisponibles(b).map((a) => a.id)).not.toContain("valider_trace_client");
     // Cas A : le tracé se valide après confirmation seulement
-    expect(actionsDisponibles(avecDevis({ nbFichiers: 1 })).map((a) => a.id)).not.toContain("valider_trace");
+    expect(
+      actionsDisponibles(avecDevis({ nbFichiers: 1, fichiers: { TRACE_CLIENT: 1 } })).map((a) => a.id)
+    ).not.toContain("valider_trace");
   });
 
   it("la référence technique n'est plus une action de la procédure", () => {
@@ -339,5 +389,180 @@ describe("annulation par le gérant", () => {
   it("laisse un devis accepté tel quel (commande annulée en production)", () => {
     const d = avecDevis({ statut: STATUTS.EN_PRODUCTION, devisStatut: DEVIS.ACCEPTE });
     expect(action("annuler").effetsDevis!(d, { motif: "x" }, ctx)).toEqual({});
+  });
+});
+
+describe("fichiers typés", () => {
+  it("cas A : le tracé client est exigé (un autre type ne suffit pas)", () => {
+    const d = dossier({ statut: STATUTS.CONFIRMEE, nbFichiers: 1, fichiers: { TRACE_CONVERTI: 1 } });
+    expect(verifier(action("valider_trace"), d, {}).ok).toBe(false);
+    expect(verifier(action("valider_trace"), { ...d, fichiers: { TRACE_CLIENT: 1 } }, {}).ok).toBe(true);
+  });
+
+  it("cas B : le tracé converti est exigé", () => {
+    const d = dossier({ statut: STATUTS.CONFIRMEE, typeEntree: CAS_B, fichiers: { TRACE_CLIENT: 1, MODELE: 1 } });
+    expect(verifier(action("valider_trace"), d, {}).ok).toBe(false);
+    expect(verifier(action("valider_trace"), { ...d, fichiers: { TRACE_CONVERTI: 1 } }, {}).ok).toBe(true);
+  });
+
+  it("clôture : tracé archivé = tracé client ou converti (ou import)", () => {
+    const d = dossier({ statut: STATUTS.LIVREE, blSigneLe: T, nbFichiers: 1, fichiers: { AUTRE: 1 }, reste: 0 });
+    const r = verifier(action("cloturer"), d, {});
+    expect(r.ok).toBe(false);
+    expect(r.erreurs.join()).toContain("Tracé archivé");
+    expect(verifier(action("cloturer"), { ...d, fichiers: { TRACE_CONVERTI: 1 } }, {}).ok).toBe(true);
+  });
+});
+
+describe("étape 5 — lancement et ordre de production", () => {
+  const ctx = { maintenant: T, par: "tech" };
+  const pret = dossier({ statut: STATUTS.CONFIRMEE, traceValideLe: T, fichiers: { TRACE_CLIENT: 1, FICHIER_MACHINE: 1 } });
+  const op = { typeLame: "Lame 23,8 mm", matiereSupport: "Bois 12 mm" };
+
+  it("exige le fichier machine, le type de lame et une matière connue", () => {
+    const sansMachine = verifier(action("lancer_production"), { ...pret, fichiers: { TRACE_CLIENT: 1 } }, op);
+    expect(sansMachine.erreurs.join()).toContain("format machine");
+    const r = verifier(action("lancer_production"), pret, { matiereSupport: "Carton" });
+    expect(r.erreurs).toEqual(["Champ obligatoire : Type de lame", "Champ obligatoire : Matière support"]);
+    expect(verifier(action("lancer_production"), pret, op).ok).toBe(true);
+  });
+
+  it("commande importée : dispensée du fichier machine", () => {
+    const d = { ...pret, origine: "IMPORT", fichiers: {} };
+    expect(verifier(action("lancer_production"), d, op).ok).toBe(true);
+  });
+
+  it("écrit lame et matière, émet l'OP (motif si un OP est déjà actif)", () => {
+    const a = action("lancer_production");
+    expect(a.effets?.(pret, op, ctx)).toEqual({ dateProduction: T, typeLame: "Lame 23,8 mm", matiereSupport: "Bois 12 mm" });
+    expect(a.documents?.(pret, op, ctx)).toEqual([{ type: "OP" }]);
+    const relance = a.documents?.({ ...pret, docActifs: { OP: "OP 01545/26" } }, op, ctx);
+    expect(relance).toHaveLength(1);
+    expect(relance?.[0]).toMatchObject({ type: "OP", motifRemplacement: expect.any(String) });
+  });
+});
+
+describe("étape 6 — anomalie", () => {
+  const ctx = { maintenant: T, par: "atelier" };
+  const d = dossier({ statut: STATUTS.EN_PRODUCTION, dateFinProduction: T, controleQualiteLe: T });
+  const a = action("signaler_anomalie");
+
+  it("reprise : compteur + 1, délai et client informé optionnels, pas de nouvel OP", () => {
+    const s = { description: "Rainage décalé", traitement: "Reprise" };
+    expect(a.effets?.(d, s, ctx)).toEqual({
+      dateFinProduction: null,
+      controleQualiteLe: null,
+      controleQualitePar: null,
+      nbReprises: { increment: 1 },
+    });
+    expect(a.documents?.(d, s, ctx)).toEqual([]);
+  });
+
+  it("nouveau délai et client informé", () => {
+    const s = { description: "x", traitement: "Reprise", nouveauDelaiJ: "4", clientInforme: true };
+    expect(verifier(a, d, s).ok).toBe(true);
+    expect(a.effets?.(d, s, ctx)).toMatchObject({ delaiProductionJ: 4, clientInformeAnomalieLe: T });
+    expect(verifier(a, d, { ...s, nouveauDelaiJ: "-2" }).ok).toBe(false);
+    expect(verifier(a, d, { ...s, nouveauDelaiJ: "abc" }).ok).toBe(false);
+    // Champ facultatif laissé vide (0) : délai inchangé
+    expect(verifier(a, d, { ...s, nouveauDelaiJ: 0 }).ok).toBe(true);
+    expect(a.effets?.(d, { ...s, nouveauDelaiJ: 0 }, ctx)).not.toHaveProperty("delaiProductionJ");
+  });
+
+  it("refabrication : l'OP est réémis avec la description pour motif", () => {
+    const s = { description: "Bois fendu", traitement: "Refabrication" };
+    expect(a.documents?.(d, s, ctx)).toEqual([{ type: "OP", motifRemplacement: "Bois fendu" }]);
+  });
+});
+
+describe("étapes 7 à 9 — stockage, BL, retrait", () => {
+  const ctx = { maintenant: T, par: "admin" };
+
+  it("réception : l'emplacement de stockage est obligatoire", () => {
+    const d = dossier({ statut: STATUTS.EN_PRODUCTION, dateFinProduction: T, controleQualiteLe: T });
+    const a = action("receptionner");
+    expect(verifier(a, d, { verification: true }).erreurs.join()).toContain("Emplacement de stockage");
+    expect(a.effets?.(d, { verification: true, emplacement: " Rack 2 " }, ctx)).toEqual({
+      dateRecuperation: T,
+      emplacementStockage: "Rack 2",
+    });
+  });
+
+  it("émission du BL : adresse obligatoire en livraison, document BL", () => {
+    const d = dossier({ statut: STATUTS.PRETE_LIVRAISON });
+    const a = action("emettre_bl");
+    expect(verifier(a, d, { mode: "LIVRAISON" }).erreurs.join()).toContain("adresse de livraison");
+    expect(verifier(a, d, { mode: "LIVRAISON", adresse: "Oran" }).ok).toBe(true);
+    expect(verifier(a, d, { mode: "RETRAIT" }).ok).toBe(true);
+    expect(a.documents?.(d, { mode: "RETRAIT" }, ctx)).toEqual([{ type: "BL" }]);
+  });
+
+  it("changement de mode : même contrôle, BL réémis", () => {
+    const d = dossier({ statut: STATUTS.BL_EMIS, modeReception: "RETRAIT", docActifs: { BL: "BL 01545/26" } });
+    const a = action("changer_mode");
+    expect(verifier(a, d, { mode: "LIVRAISON" }).ok).toBe(false);
+    expect(a.documents?.(d, { mode: "LIVRAISON", adresse: "Oran" }, ctx)).toEqual([
+      { type: "BL", motifRemplacement: "Changement de mode de réception" },
+    ]);
+  });
+
+  it("planifier le retrait : seulement en mode retrait, créneau obligatoire", () => {
+    const retrait = dossier({ statut: STATUTS.BL_EMIS, modeReception: "RETRAIT" });
+    expect(actionsDisponibles(retrait).map((a) => a.id)).toContain("planifier_retrait");
+    expect(actionsDisponibles({ ...retrait, modeReception: "LIVRAISON" }).map((a) => a.id)).not.toContain(
+      "planifier_retrait"
+    );
+    const a = action("planifier_retrait");
+    expect(a.roles).toEqual(["administration"]);
+    expect(verifier(a, retrait, {}).ok).toBe(false);
+    expect(a.effets?.(retrait, { creneau: "Lundi 14 h" }, ctx)).toEqual({ creneauRetrait: "Lundi 14 h" });
+  });
+
+  it("remise au client : identité vérifiée, procuration obligatoire pour un tiers", () => {
+    const d = dossier({ statut: STATUTS.BL_EMIS, modeReception: "RETRAIT", fichiers: { BL_SIGNE: 1 } });
+    const a = action("remettre_client");
+    expect(verifier(a, d, { recuPar: "X" }).ok).toBe(false);
+    expect(verifier(a, d, { recuPar: "X", identiteVerifiee: true, tiers: true }).erreurs.join()).toContain("procuration");
+    expect(verifier(a, d, { recuPar: "X", identiteVerifiee: true, tiers: true, procuration: true }).ok).toBe(true);
+  });
+
+  it("commande importée : remise sans BL signé déposé", () => {
+    const d = dossier({ statut: STATUTS.BL_EMIS, modeReception: "RETRAIT", origine: "IMPORT" });
+    expect(verifier(action("remettre_client"), d, { recuPar: "X", identiteVerifiee: true }).ok).toBe(true);
+  });
+});
+
+describe("étape 10 — livreur et tentatives", () => {
+  const ctx = { maintenant: T, par: "admin" };
+
+  it("expédition : prise en charge confirmée, consignes, tentative ouverte", () => {
+    const d = dossier({ statut: STATUTS.BL_EMIS, modeReception: "LIVRAISON" });
+    const a = action("expedier");
+    expect(a.tentative).toBe("ouvrir");
+    expect(verifier(a, d, { livreur: "K" }).erreurs.join()).toContain("prise en charge");
+    expect(a.effets?.(d, { livreur: "K", consignes: "Appeler avant", priseEnCharge: true }, ctx)).toEqual({
+      dateExpedition: T,
+      livreurNom: "K",
+      creneauLivraison: null,
+      consignesLivraison: "Appeler avant",
+    });
+  });
+
+  it("confirmation : BL signé déposé exigé, tentative livrée", () => {
+    const d = dossier({ statut: STATUTS.EXPEDIEE, modeReception: "LIVRAISON" });
+    const a = action("confirmer_livraison");
+    expect(a.tentative).toBe("livree");
+    const s = { recuPar: "M. B", blSigne: true };
+    expect(verifier(a, d, s).erreurs.join()).toContain("Bon de livraison signé déposé");
+    expect(verifier(a, { ...d, fichiers: { BL_SIGNE: 1 } }, s).ok).toBe(true);
+  });
+
+  it("échec : tentative close en échec", () => {
+    expect(action("echec_livraison").tentative).toBe("echec");
+  });
+
+  it("seules ces trois actions touchent aux tentatives", () => {
+    const avec = ACTIONS.filter((a) => a.tentative).map((a) => a.id);
+    expect(avec.sort()).toEqual(["confirmer_livraison", "echec_livraison", "expedier"]);
   });
 });

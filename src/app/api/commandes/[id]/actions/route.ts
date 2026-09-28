@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { route } from "@/lib/api";
 import { DEVIS } from "@/lib/devis";
 import { creerNouvelleVersion } from "@/lib/devis-serveur";
+import { appliquerTentative, emettreDocuments } from "@/lib/documents-serveur";
 import { chargerDossier } from "@/lib/dossier";
 import { recalculerCommandes } from "@/lib/finances";
 import {
@@ -16,6 +17,7 @@ import {
 } from "@/lib/workflow";
 
 // Actions de la procédure (lib/workflow) : seul chemin pour faire avancer une commande (et son devis).
+// Dans la même transaction : effets commande / devis, tentative de livraison, documents figés (OP, BL), historique.
 
 export const GET = route<{ id: string }>(async ({ id, droits }) => {
   const charge = await chargerDossier(id);
@@ -71,7 +73,9 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
   const effetsDevis: Record<string, unknown> = devis ? (action.effetsDevis?.(dossier, saisie, ctx) ?? {}) : {};
   if (devis && action.nouvelleVersionDevis) effetsDevis.statut = DEVIS.REMPLACE;
 
-  await db.$transaction(async (tx) => {
+  const demandes = action.documents?.(dossier, saisie, ctx) ?? [];
+
+  const emis = await db.$transaction(async (tx) => {
     await tx.commande.update({ where: { id }, data: { ...effets, statut: nouveauStatut } });
     if (devis && Object.keys(effetsDevis).length > 0) {
       await tx.devis.update({ where: { id: devis.id }, data: effetsDevis });
@@ -79,6 +83,11 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
     if (devis && action.nouvelleVersionDevis) {
       await creerNouvelleVersion(tx, devis.id, commande.numeroCommande);
     }
+    if (action.tentative) await appliquerTentative(tx, id, action.tentative, saisie, ctx, commande);
+    // Instantanés construits après les effets (type de lame, adresse, délai…)
+    const documents = await emettreDocuments(tx, id, demandes, ctx);
+    const numeros = documents.map((d) => d.numero);
+    const commentaire = action.commentaire?.(dossier, saisie) ?? action.label;
     await tx.historiqueStatut.create({
       data: {
         commandeId: id,
@@ -86,13 +95,14 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
         nouveauStatut,
         action: action.id,
         par: nom,
-        commentaire: action.commentaire?.(dossier, saisie) ?? action.label,
+        commentaire: numeros.length > 0 ? `${commentaire} — ${numeros.join(", ")} émis` : commentaire,
       },
     });
+    return numeros;
   });
 
   // Le montant a pu changer (validation du devis) : recalculer versé / reste à payer
   if ("prixChip7" in effets) await recalculerCommandes([id]);
 
-  return NextResponse.json({ message: action.label, ancienStatut: commande.statut, nouveauStatut });
+  return NextResponse.json({ message: action.label, ancienStatut: commande.statut, nouveauStatut, documents: emis });
 });

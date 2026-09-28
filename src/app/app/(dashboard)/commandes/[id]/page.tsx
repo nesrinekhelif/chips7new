@@ -14,15 +14,18 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  ArrowLeft, ArrowRight, Upload, Download, Trash2, CheckCircle, XCircle,
-  FileText, History, Wallet,
+  ArrowLeft, ArrowRight, CheckCircle, XCircle, History, Wallet,
 } from "lucide-react";
 import {
-  formatDA, formatDate, formatBytes, STATUT_BADGE,
+  formatDA, formatDate, STATUT_BADGE,
 } from "@/lib/utils";
 import { CAS_B } from "@/lib/workflow";
+import type { DocumentDTO, TentativeDTO } from "@/lib/documents";
 import { ProcedurePanel } from "@/components/commandes/procedure-panel";
 import { DevisPanel } from "@/components/commandes/devis-panel";
+import { FichiersPanel, type FichierEntry } from "@/components/commandes/fichiers-panel";
+import { DocumentsPanel } from "@/components/commandes/documents-panel";
+import { LogistiquePanel } from "@/components/commandes/logistique-panel";
 import { useToast } from "@/components/ui/toast";
 
 interface CommandeDetail {
@@ -79,6 +82,18 @@ interface CommandeDetail {
   livreur_nom: string | null;
   recu_par_nom: string | null;
   date_expedition: string | null;
+  // Lots 3-4 : ordre de production, stockage, logistique
+  delai_production_j: number | null;
+  type_lame: string | null;
+  matiere_support: string | null;
+  nb_reprises: number | null;
+  client_informe_anomalie_le: string | null;
+  emplacement_stockage: string | null;
+  creneau_retrait: string | null;
+  creneau_livraison: string | null;
+  consignes_livraison: string | null;
+  bl_signe_le: string | null;
+  preuve_livraison: string | null;
   date_cloture: string | null;
   date_annulation: string | null;
   motif_annulation: string | null;
@@ -93,16 +108,6 @@ interface HistoriqueEntry {
   par: string | null;
 }
 
-interface FichierEntry {
-  id: number;
-  nom_original: string;
-  cle_stockage: string;
-  taille: number;
-  content_type: string | null;
-  depose_par: string | null;
-  created_at: string;
-}
-
 export default function CommandeDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -112,17 +117,22 @@ export default function CommandeDetailPage() {
   const [commande, setCommande] = useState<CommandeDetail | null>(null);
   const [historique, setHistorique] = useState<HistoriqueEntry[]>([]);
   const [fichiers, setFichiers] = useState<FichierEntry[]>([]);
+  // Documents figés (OP / BL) et tentatives de livraison : null tant que non chargés
+  const [documents, setDocuments] = useState<DocumentDTO[] | null>(null);
+  const [tentatives, setTentatives] = useState<TentativeDTO[] | null>(null);
+  const [erreurDocuments, setErreurDocuments] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showPaiement, setShowPaiement] = useState(false);
-  // Incrémenté après un dépôt / une suppression de fichier : les conditions de la procédure en dépendent
+  // Incrémenté après un dépôt / une suppression / un reclassement de fichier : les conditions de la procédure en dépendent
   const [version, setVersion] = useState(0);
   // Incrémenté après une action de procédure : la section Devis se recharge (statut, versions…)
   const [devisRefresh, setDevisRefresh] = useState(0);
 
   const load = useCallback(async () => {
-    const [cmdRes, fichRes] = await Promise.all([
+    const [cmdRes, fichRes, docRes] = await Promise.all([
       fetch(`/api/commandes/${id}`),
       fetch(`/api/commandes/${id}/fichiers`),
+      fetch(`/api/commandes/${id}/documents`).catch(() => null),
     ]);
     if (cmdRes.ok) {
       const cmdData = await cmdRes.json();
@@ -131,8 +141,18 @@ export default function CommandeDetailPage() {
     } else {
       setCommande(null);
     }
-    const fichData = await fichRes.json();
+    const fichData = await fichRes.json().catch(() => []);
     setFichiers(Array.isArray(fichData) ? fichData : []);
+    const docData = docRes ? await docRes.json().catch(() => ({})) : {};
+    if (docRes?.ok) {
+      setDocuments(Array.isArray(docData.documents) ? docData.documents : []);
+      setTentatives(Array.isArray(docData.tentatives) ? docData.tentatives : []);
+      setErreurDocuments(null);
+    } else {
+      setDocuments([]);
+      setTentatives([]);
+      setErreurDocuments(docData.error || "Impossible de charger les documents");
+    }
     setLoading(false);
   }, [id]);
 
@@ -172,41 +192,10 @@ export default function CommandeDetailPage() {
     }
   }
 
-  async function handleFileUpload(file: File) {
-    const formData = new FormData();
-    formData.append("file", file);
-    const res = await fetch(`/api/commandes/${id}/fichiers`, {
-      method: "POST",
-      body: formData,
-    });
-    const data = await res.json();
-    if (res.ok) {
-      toast({ title: "Fichier depose", variant: "success" });
-      load();
-      setVersion((v) => v + 1);
-    } else {
-      toast({ title: "Erreur", description: data.error, variant: "error" });
-    }
-  }
-
-  async function handleFileDownload(fichierId: number) {
-    const res = await fetch(`/api/commandes/${id}/fichiers/${fichierId}`);
-    const data = await res.json();
-    if (data.url) {
-      window.open(data.url, "_blank");
-    }
-  }
-
-  async function handleFileDelete(fichierId: number) {
-    if (!confirm("Supprimer ce fichier ?")) return;
-    const res = await fetch(`/api/commandes/${id}/fichiers/${fichierId}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      toast({ title: "Fichier supprime", variant: "success" });
-      load();
-      setVersion((v) => v + 1);
-    }
+  // Fichiers modifiés : fiche + conditions de la procédure rechargées
+  function fichiersModifies() {
+    load();
+    setVersion((v) => v + 1);
   }
 
   if (loading) {
@@ -349,16 +338,6 @@ export default function CommandeDetailPage() {
               <div><span className="text-muted-foreground">Canal:</span> {commande.canal_reception || "—"}</div>
               <div><span className="text-muted-foreground">Reçue par:</span> {commande.recu_par || commande.saisi_par}</div>
               <div><span className="text-muted-foreground">Quantité:</span> {commande.quantite}</div>
-              <div>
-                <span className="text-muted-foreground">Réception:</span>{" "}
-                {commande.mode_reception === "RETRAIT" ? "Retrait client" : commande.mode_reception === "LIVRAISON" ? "Livraison" : "—"}
-              </div>
-              {commande.livreur_nom && (
-                <div><span className="text-muted-foreground">Livreur:</span> {commande.livreur_nom}</div>
-              )}
-              {commande.recu_par_nom && (
-                <div><span className="text-muted-foreground">Remis à:</span> {commande.recu_par_nom}</div>
-              )}
               <div><span className="text-muted-foreground">Type carton:</span> {commande.type_carton || "—"}</div>
               <div><span className="text-muted-foreground">Type machine:</span> {commande.type_machine || "—"}</div>
               <div><span className="text-muted-foreground">Longueur:</span> {commande.longueur_mm ? `${commande.longueur_mm} mm` : "—"}</div>
@@ -414,60 +393,12 @@ export default function CommandeDetailPage() {
           </CardContent>
         </Card>
 
-        {/* Files */}
-        <Card className="cmyk-border-top">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <CardTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5" />
-                Fichiers ({fichiers.length})
-              </CardTitle>
-              <label className="cursor-pointer">
-                <input
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleFileUpload(f);
-                  }}
-                />
-                <Button variant="outline" size="sm" asChild>
-                  <span>
-                    <Upload className="h-3.5 w-3.5" />
-                    Deposer
-                  </span>
-                </Button>
-              </label>
-            </div>
-          </CardHeader>
-          <CardContent>
-            {fichiers.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8 text-sm">Aucun fichier depose</p>
-            ) : (
-              <div className="space-y-2">
-                {fichiers.map((f) => (
-                  <div key={f.id} className="flex items-center gap-3 rounded-md border p-2">
-                    <FileText className="h-5 w-5 text-muted-foreground shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{f.nom_original}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatBytes(f.taille)} - par {f.depose_par || "—"} - {formatDate(f.created_at)}
-                      </p>
-                    </div>
-                    <div className="flex gap-1">
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => handleFileDownload(f.id)}>
-                        <Download className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" onClick={() => handleFileDelete(f.id)}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+        <FichiersPanel commande={commande} fichiers={fichiers} onChange={fichiersModifies} />
+      </div>
+
+      <div className="grid md:grid-cols-2 gap-6">
+        <LogistiquePanel commande={commande} tentatives={tentatives} />
+        <DocumentsPanel documents={documents} erreur={erreurDocuments} />
       </div>
 
       {/* History */}

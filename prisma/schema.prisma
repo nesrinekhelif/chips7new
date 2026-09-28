@@ -96,15 +96,23 @@ model Commande {
   traceValidePar       String?           @map("trace_valide_par")
   traceValideClientLe  DateTime?         @map("trace_valide_client_le")
   traceValideClientPreuve String?        @map("trace_valide_client_preuve")
+  // Ordre de production (saisi au lancement)
+  typeLame             String?           @map("type_lame")
+  matiereSupport       String?           @map("matiere_support") // Bois 18 mm | Bois 15 mm | Bois 12 mm | Autre
   // Étapes 6 et 7 — production et transfert
   dateFinProduction    DateTime?         @map("date_fin_production")
   controleQualiteLe    DateTime?         @map("controle_qualite_le")
   controleQualitePar   String?           @map("controle_qualite_par")
+  nbReprises           Int               @default(0) @map("nb_reprises") // anomalies signalées
+  clientInformeAnomalieLe DateTime?      @map("client_informe_anomalie_le")
+  emplacementStockage  String?           @map("emplacement_stockage")
   // Étapes 8 à 10 — logistique
   modeReception        String?           @map("mode_reception")   // RETRAIT | LIVRAISON
   adresseLivraison     String?           @map("adresse_livraison")
+  creneauRetrait       String?           @map("creneau_retrait")
   livreurNom           String?           @map("livreur_nom")
   creneauLivraison     String?           @map("creneau_livraison")
+  consignesLivraison   String?           @map("consignes_livraison")
   dateExpedition       DateTime?         @map("date_expedition")
   recuParNom           String?           @map("recu_par_nom")
   blSigneLe            DateTime?         @map("bl_signe_le")
@@ -123,6 +131,8 @@ model Commande {
   tachesSuivi          TacheSuivi[]
   fichiers             CommandeFichier[]
   affectations         VersementAffectation[]
+  documents            DocumentCommande[]   // OP et BL figés (versions)
+  tentativesLivraison  TentativeLivraison[]
 
   @@index([dateCommande], map: "idx_commandes_date")
   @@index([statut], map: "idx_commandes_statut")
@@ -443,6 +453,7 @@ model CommandeFichier {
   cleStockage  String   @unique @map("cle_stockage")
   taille       BigInt   @default(0)
   contentType  String?  @map("content_type")
+  type         String   @default("AUTRE") // TYPES_FICHIER (src/lib/fichiers.ts)
   deposePar    String?  @map("depose_par")
   createdAt    DateTime @default(now()) @map("created_at")
 
@@ -450,4 +461,49 @@ model CommandeFichier {
 
   @@index([commandeId], map: "idx_commande_fichiers_commande")
   @@map("commande_fichiers")
+}
+
+// ─────────────────────────── Documents figés (OP, BL) ───────────────────────────
+// Instantané émis par une action de la procédure (src/lib/documents.ts) : OP 01545/26, BL 01545/26 v2…
+// Un seul document actif (annule_le nul) par commande et par type ; une réémission annule le précédent.
+
+model DocumentCommande {
+  id              Int       @id @default(autoincrement())
+  commandeId      Int       @map("commande_id")
+  type            String    // OP | BL
+  numero          String    @unique
+  version         Int       @default(1)
+  donnees         Json      // instantané (DonneesOP | DonneesBL)
+  emisLe          DateTime  @default(now()) @map("emis_le")
+  emisPar         String?   @map("emis_par")
+  annuleLe        DateTime? @map("annule_le")
+  motifAnnulation String?   @map("motif_annulation")
+
+  commande        Commande  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+
+  @@unique([commandeId, type, version])
+  @@index([commandeId])
+  @@map("documents_commande")
+}
+
+// ─────────────────────────── Tentatives de livraison ───────────────────────────
+// Une par remise au livreur ; le résultat (LIVREE | ECHEC) est nul tant qu'elle est en cours.
+
+model TentativeLivraison {
+  id              Int       @id @default(autoincrement())
+  commandeId      Int       @map("commande_id")
+  livreurNom      String    @map("livreur_nom")
+  creneau         String?
+  consignes       String?
+  priseEnChargeLe DateTime  @map("prise_en_charge_le")
+  resultat        String?   // LIVREE | ECHEC
+  resultatLe      DateTime? @map("resultat_le")
+  motif           String?
+  recuParNom      String?   @map("recu_par_nom")
+  saisiPar        String?   @map("saisi_par")
+
+  commande        Commande  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+
+  @@index([commandeId])
+  @@map("tentatives_livraison")
 }

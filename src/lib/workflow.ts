@@ -5,6 +5,8 @@
 // Tout est pur (aucun accès base) pour être testable et partagé client / serveur.
 
 import { DEVIS } from "./devis";
+import type { TypeDocument } from "./documents";
+import type { TypeFichier } from "./fichiers";
 
 // ─────────────────────────── Rôles ───────────────────────────
 
@@ -113,6 +115,12 @@ export interface Dossier {
   /** Code fichier historique (import Excel) : affiché, n'est plus une condition. */
   reference: string | null;
   nbFichiers: number;
+  /** Nombre de fichiers par type (TYPES_FICHIER, lib/fichiers). */
+  fichiers: Record<string, number>;
+  /** Numéro du document actif (non annulé) par type. */
+  docActifs?: Partial<Record<TypeDocument, string>>;
+  /** Une tentative de livraison sans résultat (livreur en route). */
+  livraisonEnCours?: boolean;
   /** Devis courant (plus grande version non « Remplacé ») ; null si aucun devis. */
   devisStatut: string | null;
   devisMontant: number;
@@ -136,6 +144,9 @@ export const CAS_B = "MODELE_A_CONVERTIR";
 export const estCasB = (d: Pick<Dossier, "typeEntree">) => d.typeEntree === CAS_B;
 const estImport = (d: Dossier) => d.origine === "IMPORT";
 const fait = (v: DateLike) => v !== null && v !== undefined && v !== "";
+/** Nombre de fichiers déposés parmi ces types. */
+export const nbFichiersType = (d: Pick<Dossier, "fichiers">, ...types: TypeFichier[]) =>
+  types.reduce((n, t) => n + (d.fichiers?.[t] ?? 0), 0);
 
 /** Étape courante (1 à 11), 12 quand la commande est clôturée, 0 si annulée. */
 export function etapeCourante(d: Dossier): number {
@@ -187,6 +198,12 @@ export interface Contexte {
   par: string;
 }
 
+export interface DemandeDocument {
+  type: TypeDocument;
+  /** Motif d'annulation du document actif remplacé. */
+  motifRemplacement?: string;
+}
+
 export interface ActionDef {
   id: string;
   label: string;
@@ -200,12 +217,18 @@ export interface ActionDef {
   visible?: (d: Dossier) => boolean;
   champs?: Champ[];
   conditions?: (d: Dossier) => Condition[];
+  /** Contrôles dépendant de la saisie (erreurs supplémentaires de `verifier`). */
+  valider?: (d: Dossier, s: Saisie) => string[];
   /** Champs Prisma `Commande` à écrire (hors statut). */
   effets?: (d: Dossier, s: Saisie, ctx: Contexte) => Record<string, unknown>;
   /** Champs Prisma `Devis` à écrire sur le devis courant (même transaction). */
   effetsDevis?: (d: Dossier, s: Saisie, ctx: Contexte) => Record<string, unknown>;
   /** Le devis courant passe « Remplacé » et une nouvelle version brouillon est créée. */
   nouvelleVersionDevis?: boolean;
+  /** Documents à (ré)émettre dans la transaction : l'actif éventuel est annulé (motif), version + 1 créée. */
+  documents?: (d: Dossier, s: Saisie, ctx: Contexte) => DemandeDocument[];
+  /** Tentative de livraison : ouverte à la remise au livreur, close (livrée / échec) au retour. */
+  tentative?: "ouvrir" | "livree" | "echec";
   /** Commentaire de l'historique. */
   commentaire?: (d: Dossier, s: Saisie) => string;
 }
@@ -216,14 +239,35 @@ const MODES_RECEPTION = [
   { value: "LIVRAISON", label: "Livraison par un livreur" },
 ];
 
+const MATIERES_SUPPORT = ["Bois 18 mm", "Bois 15 mm", "Bois 12 mm", "Autre"].map((m) => ({ value: m, label: m }));
+
 const txt = (s: Saisie, k: string) => String(s[k] ?? "").trim();
+const coche = (s: Saisie, k: string) => s[k] === true;
+/** Nouveau délai saisi à l'anomalie : null si vide ou 0 (champ facultatif), NaN si illisible. */
+const nouveauDelai = (s: Saisie): number | null => {
+  const v = txt(s, "nouveauDelaiJ");
+  return v === "" || Number(v) === 0 ? null : Number(v);
+};
 const motif: Champ = { cle: "motif", label: "Motif", type: "textarea", requis: true };
+const champsMode: Champ[] = [
+  { cle: "mode", label: "Mode de réception", type: "select", requis: true, options: MODES_RECEPTION },
+  { cle: "adresse", label: "Adresse de livraison (obligatoire en livraison)", type: "textarea" },
+];
+/** Adresse obligatoire quand la forme est livrée. */
+const validerAdresse = (_d: Dossier, s: Saisie) =>
+  txt(s, "mode") === "LIVRAISON" && !txt(s, "adresse") ? ["Champ obligatoire : adresse de livraison (mode livraison)"] : [];
+/** Demande de document, avec motif d'annulation si un document de ce type est déjà actif. */
+const siActif = (d: Dossier, type: TypeDocument, motifRemplacement: string): DemandeDocument =>
+  d.docActifs?.[type] ? { type, motifRemplacement } : { type };
 
 /** Conditions de clôture — « règle d'or » (section 11 du document). */
 function conditionsCloture(d: Dossier): Condition[] {
   const conds: Condition[] = [
     { label: "Bon de livraison signé", ok: fait(d.blSigneLe) || estImport(d) },
-    { label: "Tracé archivé (fichier déposé)", ok: d.nbFichiers > 0 || estImport(d) },
+    {
+      label: "Tracé archivé (tracé client ou converti déposé)",
+      ok: nbFichiersType(d, "TRACE_CLIENT", "TRACE_CONVERTI") > 0 || estImport(d),
+    },
     { label: "Solde financier encaissé (reste à payer = 0)", ok: d.reste <= 0.004 },
   ];
   return conds;
@@ -392,7 +436,9 @@ export const ACTIONS: ActionDef[] = [
     visible: (d) => !fait(d.traceValideLe) && (d.statut === STATUTS.CONFIRMEE || estCasB(d)),
     champs: [{ cle: "commentaire", label: "Commentaire (corrections, format, machine…)", type: "textarea" }],
     conditions: (d) => [
-      { label: estCasB(d) ? "Tracé converti déposé dans les fichiers" : "Fichier de tracé présent", ok: d.nbFichiers > 0 },
+      estCasB(d)
+        ? { label: "Tracé converti déposé (fichier « Tracé converti »)", ok: nbFichiersType(d, "TRACE_CONVERTI") > 0 }
+        : { label: "Tracé client déposé (fichier « Tracé fourni par le client »)", ok: nbFichiersType(d, "TRACE_CLIENT") > 0 },
     ],
     effets: (_d, _s, ctx) => ({ traceValideLe: ctx.maintenant, traceValidePar: ctx.par }),
     commentaire: (_d, s) => ["Tracé validé par le service technique", txt(s, "commentaire")].filter(Boolean).join(" — "),
@@ -413,18 +459,35 @@ export const ACTIONS: ActionDef[] = [
   {
     id: "lancer_production",
     label: "Lancer la production",
-    description: "Transmission du tracé validé à l'atelier avec l'ordre de production.",
+    description: "Transmission du tracé validé à l'atelier avec l'ordre de production (OP).",
     etape: 5,
     de: [STATUTS.CONFIRMEE],
     vers: STATUTS.EN_PRODUCTION,
     roles: ["technique"],
+    champs: [
+      { cle: "typeLame", label: "Type de lame", type: "text", requis: true },
+      { cle: "matiereSupport", label: "Matière support", type: "select", requis: true, options: MATIERES_SUPPORT },
+      { cle: "commentaire", label: "Commentaire", type: "textarea" },
+    ],
     conditions: (d) => {
       const conds: Condition[] = [{ label: "Tracé validé par le service technique", ok: fait(d.traceValideLe) }];
       if (estCasB(d)) conds.push({ label: "Tracé converti validé par le client (cas B)", ok: fait(d.traceValideClientLe) });
+      conds.push({
+        label: "Fichier de production (format machine) déposé",
+        ok: nbFichiersType(d, "FICHIER_MACHINE") > 0 || estImport(d),
+      });
       return conds;
     },
-    effets: (_d, _s, ctx) => ({ dateProduction: ctx.maintenant }),
-    commentaire: () => "Production lancée",
+    effets: (_d, s, ctx) => ({
+      dateProduction: ctx.maintenant,
+      typeLame: txt(s, "typeLame"),
+      matiereSupport: txt(s, "matiereSupport"),
+    }),
+    documents: (d) => [siActif(d, "OP", "Nouveau lancement de la production")],
+    commentaire: (_d, s) =>
+      [`Production lancée — lame ${txt(s, "typeLame")}, ${txt(s, "matiereSupport")}`, txt(s, "commentaire")]
+        .filter(Boolean)
+        .join(" — "),
   },
   // ── Étape 6 — production ──
   {
@@ -467,10 +530,39 @@ export const ACTIONS: ActionDef[] = [
           { value: "Refabrication", label: "Refabrication" },
         ],
       },
+      { cle: "nouveauDelaiJ", label: "Nouveau délai de production (jours)", type: "number" },
+      { cle: "clientInforme", label: "Client informé de l'anomalie et du délai", type: "checkbox" },
     ],
+    valider: (_d, s) => {
+      const v = nouveauDelai(s);
+      return v !== null && !(Number.isInteger(v) && v > 0)
+        ? ["Nouveau délai de production : nombre de jours entier positif attendu"]
+        : [];
+    },
     // Une anomalie annule une fin de production déjà déclarée
-    effets: () => ({ dateFinProduction: null, controleQualiteLe: null, controleQualitePar: null }),
-    commentaire: (_d, s) => `Anomalie (${txt(s, "traitement")}) : ${txt(s, "description")}`,
+    effets: (_d, s, ctx) => {
+      const e: Record<string, unknown> = {
+        dateFinProduction: null,
+        controleQualiteLe: null,
+        controleQualitePar: null,
+        nbReprises: { increment: 1 },
+      };
+      const delai = nouveauDelai(s);
+      if (delai !== null) e.delaiProductionJ = delai;
+      if (coche(s, "clientInforme")) e.clientInformeAnomalieLe = ctx.maintenant;
+      return e;
+    },
+    // Refabrication : l'ordre de production est réémis
+    documents: (_d, s) =>
+      txt(s, "traitement") === "Refabrication" ? [{ type: "OP", motifRemplacement: txt(s, "description") }] : [],
+    commentaire: (_d, s) =>
+      [
+        `Anomalie (${txt(s, "traitement")}) : ${txt(s, "description")}`,
+        nouveauDelai(s) !== null ? `nouveau délai ${nouveauDelai(s)} j` : "",
+        coche(s, "clientInforme") ? "client informé" : "",
+      ]
+        .filter(Boolean)
+        .join(" — "),
   },
   // ── Étape 7 — transfert atelier → administration ──
   {
@@ -483,13 +575,13 @@ export const ACTIONS: ActionDef[] = [
     roles: ["administration", "atelier"],
     champs: [
       { cle: "verification", label: "Numéro de commande vérifié sur la forme", type: "checkbox", requis: true },
-      { cle: "emplacement", label: "Emplacement de stockage", type: "text" },
+      { cle: "emplacement", label: "Emplacement de stockage", type: "text", requis: true },
     ],
     conditions: (d) => [
       { label: "Fin de production déclarée", ok: fait(d.dateFinProduction) },
       { label: "Contrôle qualité validé", ok: fait(d.controleQualiteLe) },
     ],
-    effets: (_d, _s, ctx) => ({ dateRecuperation: ctx.maintenant }),
+    effets: (_d, s, ctx) => ({ dateRecuperation: ctx.maintenant, emplacementStockage: txt(s, "emplacement") }),
     commentaire: (_d, s) => ["Forme réceptionnée par l'administration", txt(s, "emplacement")].filter(Boolean).join(" — "),
   },
   // ── Étape 8 — bon de livraison ──
@@ -501,15 +593,14 @@ export const ACTIONS: ActionDef[] = [
     de: [STATUTS.PRETE_LIVRAISON],
     vers: STATUTS.BL_EMIS,
     roles: ["administration"],
-    champs: [
-      { cle: "mode", label: "Mode de réception", type: "select", requis: true, options: MODES_RECEPTION },
-      { cle: "adresse", label: "Adresse de livraison (si livraison)", type: "textarea" },
-    ],
+    champs: champsMode,
+    valider: validerAdresse,
     effets: (_d, s, ctx) => ({
       dateLogistique: ctx.maintenant,
       modeReception: txt(s, "mode"),
       adresseLivraison: txt(s, "adresse") || null,
     }),
+    documents: (d) => [siActif(d, "BL", "Nouvelle émission du bon de livraison")],
     commentaire: (_d, s) => `Bon de livraison émis — ${txt(s, "mode") === "RETRAIT" ? "retrait client" : "livraison"}`,
   },
   // ── Étape 9 — branchement logistique ──
@@ -521,12 +612,24 @@ export const ACTIONS: ActionDef[] = [
     de: [STATUTS.BL_EMIS],
     roles: ["administration"],
     variante: "outline",
-    champs: [
-      { cle: "mode", label: "Mode de réception", type: "select", requis: true, options: MODES_RECEPTION },
-      { cle: "adresse", label: "Adresse de livraison (si livraison)", type: "textarea" },
-    ],
+    champs: champsMode,
+    valider: validerAdresse,
     effets: (_d, s) => ({ modeReception: txt(s, "mode"), adresseLivraison: txt(s, "adresse") || null }),
+    documents: () => [{ type: "BL", motifRemplacement: "Changement de mode de réception" }],
     commentaire: (_d, s) => `Mode de réception : ${txt(s, "mode") === "RETRAIT" ? "retrait client" : "livraison"}`,
+  },
+  {
+    id: "planifier_retrait",
+    label: "Planifier le retrait",
+    description: "Créneau de retrait convenu avec le client.",
+    etape: 9,
+    de: [STATUTS.BL_EMIS],
+    roles: ["administration"],
+    variante: "outline",
+    visible: (d) => d.modeReception === "RETRAIT",
+    champs: [{ cle: "creneau", label: "Créneau de retrait", type: "text", requis: true }],
+    effets: (_d, s) => ({ creneauRetrait: txt(s, "creneau") }),
+    commentaire: (_d, s) => `Retrait planifié : ${txt(s, "creneau")}`,
   },
   {
     id: "remettre_client",
@@ -539,13 +642,19 @@ export const ACTIONS: ActionDef[] = [
     visible: (d) => d.modeReception === "RETRAIT",
     champs: [
       { cle: "recuPar", label: "Reçu par (nom)", type: "text", requis: true },
-      { cle: "blSigne", label: "Bon de livraison signé (mention « Retrait client »)", type: "checkbox", requis: true },
-      { cle: "procuration", label: "Retiré par un tiers — procuration écrite reçue", type: "checkbox" },
+      { cle: "identiteVerifiee", label: "Identité de la personne vérifiée", type: "checkbox", requis: true },
+      { cle: "tiers", label: "Retiré par un tiers", type: "checkbox" },
+      { cle: "procuration", label: "Procuration écrite reçue (obligatoire si tiers)", type: "checkbox" },
     ],
-    conditions: (d) => [{ label: "Mode de réception : retrait client", ok: d.modeReception === "RETRAIT" }],
+    valider: (_d, s) =>
+      coche(s, "tiers") && !coche(s, "procuration") ? ["Retrait par un tiers : procuration écrite obligatoire"] : [],
+    conditions: (d) => [
+      { label: "Mode de réception : retrait client", ok: d.modeReception === "RETRAIT" },
+      { label: "Bon de livraison signé déposé", ok: nbFichiersType(d, "BL_SIGNE") > 0 || estImport(d) },
+    ],
     effets: (_d, s, ctx) => ({ dateLivraison: ctx.maintenant, recuParNom: txt(s, "recuPar"), blSigneLe: ctx.maintenant }),
     commentaire: (_d, s) =>
-      `Livrée — retrait client, reçu par ${txt(s, "recuPar")}${s.procuration ? " (procuration)" : ""}`,
+      `Livrée — retrait client, reçu par ${txt(s, "recuPar")}${coche(s, "tiers") ? " (tiers, procuration)" : ""}`,
   },
   // ── Étape 10 — livreur ──
   {
@@ -560,13 +669,22 @@ export const ACTIONS: ActionDef[] = [
     champs: [
       { cle: "livreur", label: "Livreur (nom / entreprise)", type: "text", requis: true },
       { cle: "creneau", label: "Créneau de livraison", type: "text" },
+      { cle: "consignes", label: "Consignes au livreur", type: "textarea" },
+      {
+        cle: "priseEnCharge",
+        label: "Le livreur a confirmé la prise en charge (BL original + exemplaire à faire signer)",
+        type: "checkbox",
+        requis: true,
+      },
     ],
     conditions: (d) => [{ label: "Mode de réception : livraison", ok: d.modeReception === "LIVRAISON" }],
     effets: (_d, s, ctx) => ({
       dateExpedition: ctx.maintenant,
       livreurNom: txt(s, "livreur"),
       creneauLivraison: txt(s, "creneau") || null,
+      consignesLivraison: txt(s, "consignes") || null,
     }),
+    tentative: "ouvrir",
     commentaire: (_d, s) => `Expédiée — livreur : ${txt(s, "livreur")}`,
   },
   {
@@ -582,6 +700,8 @@ export const ACTIONS: ActionDef[] = [
       { cle: "blSigne", label: "Bon de livraison signé retourné par le livreur", type: "checkbox", requis: true },
       { cle: "preuve", label: "Preuve de livraison (photo, accusé du livreur…)", type: "textarea" },
     ],
+    conditions: (d) => [{ label: "Bon de livraison signé déposé", ok: nbFichiersType(d, "BL_SIGNE") > 0 || estImport(d) }],
+    tentative: "livree",
     effets: (_d, s, ctx) => ({
       dateLivraison: ctx.maintenant,
       recuParNom: txt(s, "recuPar"),
@@ -600,6 +720,8 @@ export const ACTIONS: ActionDef[] = [
     roles: ["administration"],
     variante: "outline",
     champs: [motif],
+    // La tentative close garde l'historique (livreur, créneau, motif)
+    tentative: "echec",
     effets: () => ({ dateExpedition: null, creneauLivraison: null }),
     commentaire: (_d, s) => `Échec de livraison : ${txt(s, "motif")}`,
   },
@@ -707,6 +829,7 @@ export function verifier(action: ActionDef, d: Dossier, s: Saisie): { ok: boolea
     if (manquant) erreurs.push(c.type === "checkbox" ? `À confirmer : ${c.label}` : `Champ obligatoire : ${c.label}`);
   }
   if (action.id === "forcer" && !statutCible(action, s)) erreurs.push("Statut inconnu");
+  erreurs.push(...(action.valider?.(d, s) ?? []));
   for (const c of action.conditions?.(d) ?? []) {
     if (!c.ok) erreurs.push(`Condition non remplie : ${c.label}`);
   }

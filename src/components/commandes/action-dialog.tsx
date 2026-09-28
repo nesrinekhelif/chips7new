@@ -93,7 +93,7 @@ export function ActionDialog({
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[92vh] max-w-md overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{action.label}</DialogTitle>
           <DialogDescription>{action.description}</DialogDescription>
@@ -180,7 +180,7 @@ function ChampSaisie({
           id={id}
           type={champ.type === "number" ? "number" : "text"}
           min={champ.type === "number" ? 0 : undefined}
-          step={champ.type === "number" ? "0.01" : undefined}
+          step={champ.type === "number" ? "any" : undefined}
           value={String(valeur ?? "")}
           onChange={(e) => onChange(e.target.value)}
         />
