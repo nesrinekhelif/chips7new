@@ -13,7 +13,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   ArrowLeft,
   FileText,
@@ -22,18 +21,15 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
+  UserPlus,
 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
 import { CAS_B } from "@/lib/workflow";
+import { useToast } from "@/components/ui/toast";
+import { ClientPicker, type ClientOption } from "@/components/clients/client-picker";
+import { ClientFormDialog } from "@/components/clients/client-form-dialog";
 
 const CANAUX = ["WhatsApp", "Email", "Téléphone", "Sur place"];
-import { useToast } from "@/components/ui/toast";
-
-interface Client {
-  id: number;
-  nom: string;
-  modePaiement?: string | null;
-}
 
 type UploadState = "attente" | "envoi" | "ok" | "erreur";
 
@@ -57,7 +53,9 @@ export default function NouvelleCommandePage() {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const [clients, setClients] = useState<Client[]>([]);
+  const [clients, setClients] = useState<ClientOption[]>([]);
+  // Création d'un client sans quitter la commande : null = dialogue fermé, sinon le nom pré-rempli
+  const [nouveauClient, setNouveauClient] = useState<string | null>(null);
   const [fichiers, setFichiers] = useState<FichierLocal[]>([]);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -74,20 +72,35 @@ export default function NouvelleCommandePage() {
     delaiEnlevementJ: 0,
     longueurMm: "",
     largeurMm: "",
-    prixChip7: "",
-    verse: "",
-    observation: "",
     fichierRecu: false,
   });
 
+  async function chargerClients(): Promise<ClientOption[]> {
+    const d = await fetch("/api/clients").then((r) => r.json()).catch(() => []);
+    const liste = Array.isArray(d) ? d : [];
+    setClients(liste);
+    return liste;
+  }
+
   useEffect(() => {
-    fetch("/api/clients")
-      .then((r) => r.json())
-      .then((d) => setClients(Array.isArray(d) ? d : []));
+    chargerClients();
   }, []);
 
   const update = (key: string, value: any) =>
     setForm((f: any) => ({ ...f, [key]: value }));
+
+  function choisirClient(client: ClientOption | null) {
+    update("clientId", client ? client.id : null);
+    // Un client qui paie en espèces n'a pas de facture (donc pas de TVA)
+    if (client) update("avecFacture", !/^esp/i.test(client.modePaiement || ""));
+  }
+
+  async function clientCree(message: string, id: number) {
+    setNouveauClient(null);
+    const liste = await chargerClients();
+    choisirClient(liste.find((c) => c.id === id) ?? null);
+    toast({ title: "Client créé", description: message, variant: "success" });
+  }
 
   function ajouterFichiers(liste: FileList | null) {
     if (!liste || liste.length === 0) return;
@@ -128,24 +141,13 @@ export default function NouvelleCommandePage() {
       toast({ title: "Nom du fichier obligatoire", variant: "error" });
       return;
     }
-    if (Number(form.verse) > 0 && !form.clientId) {
-      toast({
-        title: "Client requis",
-        description: "Un versement initial doit être rattaché à un client.",
-        variant: "error",
-      });
-      return;
-    }
-
     setSaving(true);
+    // Pas de prix ni de versement à la réception : le montant vient du devis validé par le gérant,
+    // l'acompte s'enregistre à la confirmation. « Avec facture » suit le mode de paiement du client.
     const res = await fetch("/api/commandes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...form,
-        prixChip7: Number(form.prixChip7 || 0),
-        verse: Number(form.verse || 0),
-      }),
+      body: JSON.stringify(form),
     });
     const result = await res.json();
     if (!res.ok) {
@@ -234,25 +236,26 @@ export default function NouvelleCommandePage() {
             <CardContent className="grid gap-4">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="client">Client</Label>
-                  <select
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="client">Client</Label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => setNouveauClient("")}
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      Nouveau client
+                    </Button>
+                  </div>
+                  <ClientPicker
                     id="client"
-                    value={form.clientId || ""}
-                    onChange={(e) => {
-                      const client = clients.find((c) => c.id === Number(e.target.value));
-                      update("clientId", client ? client.id : null);
-                      // Un client qui paie en espèces n'a pas de facture (donc pas de TVA)
-                      if (client) update("avecFacture", !/^esp/i.test(client.modePaiement || ""));
-                    }}
-                    className={selectClass}
-                  >
-                    <option value="">— Sans client —</option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nom}
-                      </option>
-                    ))}
-                  </select>
+                    clients={clients}
+                    value={form.clientId}
+                    onChange={choisirClient}
+                    onCreer={(nom) => setNouveauClient(nom)}
+                  />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="nomFichier">Nom du fichier *</Label>
@@ -372,55 +375,6 @@ export default function NouvelleCommandePage() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Prix & paiement</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="prix">Prix CHIP7 (DA)</Label>
-                  <Input
-                    id="prix"
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={form.prixChip7}
-                    onChange={(e) => update("prixChip7", e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="verse">Versement initial (DA)</Label>
-                  <Input
-                    id="verse"
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={form.verse}
-                    onChange={(e) => update("verse", e.target.value)}
-                  />
-                </div>
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.avecFacture}
-                  onChange={(e) => update("avecFacture", e.target.checked)}
-                  className="h-4 w-4 rounded border-input"
-                />
-                Avec facture (TVA) — décocher pour un client qui paie en espèces sans facture
-              </label>
-              <div className="space-y-2">
-                <Label htmlFor="observation">Observation</Label>
-                <Textarea
-                  id="observation"
-                  value={form.observation}
-                  onChange={(e) => update("observation", e.target.value)}
-                  rows={3}
-                />
-              </div>
-            </CardContent>
-          </Card>
         </div>
 
         {/* Fichiers client */}
@@ -529,6 +483,14 @@ export default function NouvelleCommandePage() {
           </CardContent>
         </Card>
       </div>
+
+      <ClientFormDialog
+        open={nouveauClient !== null}
+        client={null}
+        nomInitial={nouveauClient ?? ""}
+        onOpenChange={(o) => !o && setNouveauClient(null)}
+        onSaved={clientCree}
+      />
     </form>
   );
 }

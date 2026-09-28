@@ -28,10 +28,10 @@ type FormValues = {
   coefficientMarge: string;
 };
 
-function toFormValues(client: ClientRow | null): FormValues {
+function toFormValues(client: ClientRow | null, nomInitial = ""): FormValues {
   const mode = client ? String(normalizeMode(client.modePaiement)) : MODES[0];
   return {
-    nom: client?.nom ?? "",
+    nom: client?.nom ?? nomInitial,
     personnel: client?.personnel ?? "",
     telephone: client?.telephone ?? "",
     email: client?.email ?? "",
@@ -47,14 +47,18 @@ function toFormValues(client: ClientRow | null): FormValues {
 export function ClientFormDialog({
   open,
   client,
+  nomInitial,
   onOpenChange,
   onSaved,
 }: {
   open: boolean;
   /** null = création */
   client: ClientRow | null;
+  /** Création : nom pré-rempli (ex. la recherche qui n'a rien trouvé). */
+  nomInitial?: string;
   onOpenChange: (open: boolean) => void;
-  onSaved: (message: string) => void;
+  /** `id` : identifiant du client créé ou modifié. */
+  onSaved: (message: string, id: number) => void;
 }) {
   const [serverError, setServerError] = useState<string | null>(null);
   const {
@@ -65,16 +69,16 @@ export function ClientFormDialog({
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(clientSchema),
-    defaultValues: toFormValues(client),
+    defaultValues: toFormValues(client, nomInitial),
   });
 
   // Recharger les valeurs à chaque ouverture (création vierge ou client à modifier)
   useEffect(() => {
     if (open) {
-      reset(toFormValues(client));
+      reset(toFormValues(client, nomInitial));
       setServerError(null);
     }
-  }, [open, client, reset]);
+  }, [open, client, nomInitial, reset]);
 
   const onSubmit = handleSubmit(async (values) => {
     setServerError(null);
@@ -95,7 +99,7 @@ export function ClientFormDialog({
         setServerError(data.error || `Erreur ${res.status}`);
         return;
       }
-      onSaved(isEdit ? `« ${values.nom} » mis à jour` : `« ${values.nom} » créé`);
+      onSaved(isEdit ? `« ${values.nom} » mis à jour` : `« ${values.nom} » créé`, isEdit ? client.id : data.id);
     } catch {
       setServerError("Impossible de joindre le serveur");
     }
@@ -111,7 +115,17 @@ export function ClientFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form id="client-form" onSubmit={onSubmit} className="space-y-4" noValidate>
+        <form
+          id="client-form"
+          onSubmit={(e) => {
+            // Le dialogue est rendu dans un portail, mais React fait remonter l'événement
+            // jusqu'au formulaire parent éventuel (nouvelle commande) : on l'arrête ici
+            e.stopPropagation();
+            onSubmit(e);
+          }}
+          className="space-y-4"
+          noValidate
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Nom *" error={errors.nom?.message} htmlFor="nom">
               <Input id="nom" autoFocus {...register("nom")} aria-invalid={!!errors.nom} />
