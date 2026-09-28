@@ -55,8 +55,8 @@ docker compose up -d
 # Generer le client Prisma
 npm run db:generate
 
-# Creer/mettre a jour le schema en base
-npm run db:push
+# Appliquer les migrations (prisma/migrations) en base
+npm run db:deploy
 
 # Creer l'utilisateur admin par defaut
 npm run db:seed
@@ -77,7 +77,9 @@ L'application est disponible sur http://localhost:3000
 ```
 chip7new/
 ├── prisma/
-│   ├── schema.prisma     # Schema complet (17 models)
+│   ├── schema.prisma     # Schema complet
+│   ├── migrations/       # Migrations SQL versionnees (prisma migrate)
+│   ├── donnees/          # Scripts de reprise de donnees, a lancer apres les migrations
 │   └── seed.ts           # Bootstrap admin user
 ├── src/
 │   ├── app/
@@ -182,11 +184,32 @@ npm run start        # Serveur production
 npm run lint         # ESLint
 npm run typecheck    # Verification TypeScript
 npm run db:generate  # Generer le client Prisma
-npm run db:push      # Synchroniser le schema en base
-npm run db:migrate   # Creer une migration
+npm run db:migrate   # Creer une migration apres modification du schema (dev)
+npm run db:deploy    # Appliquer les migrations en attente (dev et production)
+npm run db:push      # Synchroniser sans migration (prototypage uniquement)
 npm run db:studio    # Prisma Studio (GUI)
 npm run db:seed      # Creer l'utilisateur admin
 ```
+
+## Migrations de la base
+
+Le schema evolue par migrations versionnees dans `prisma/migrations/` (une migration = un dossier date + `migration.sql`).
+La migration `20260928000000_init` est le point de depart : elle reproduit la base telle qu'elle etait au passage aux migrations.
+
+```bash
+# Apres une modification de prisma/schema.prisma : creer la migration (dev)
+docker exec -it chip7new-app npx prisma migrate dev --name description_courte
+
+# Appliquer les migrations en attente (dev, recette, production)
+docker exec chip7new-app npx prisma migrate deploy
+
+# Verifier l'etat
+docker exec chip7new-app npx prisma migrate status
+```
+
+Base existante creee avant les migrations (avec `db push`) : la marquer une seule fois comme a jour
+avec `npx prisma migrate resolve --applied 20260928000000_init`, puis utiliser `migrate deploy`.
+Les scripts de `prisma/donnees/` (reprise de donnees) se lancent apres les migrations, dans l'ordre des dates.
 
 ## Deploiement (Docker)
 

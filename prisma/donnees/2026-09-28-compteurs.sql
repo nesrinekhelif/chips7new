@@ -1,4 +1,4 @@
--- Numérotation CHIP7 : 5 chiffres / année (01545/26) — à exécuter après `prisma db push`
+-- Numérotation CHIP7 : 5 chiffres / année (01545/26) — à exécuter après `prisma migrate deploy`
 -- Aligne la table `compteurs` sur les codes déjà attribués :
 --   CMD : numéros de commande et codes fichier au format 01545/26 ;
 --   DEV : numéros de devis au format DEV 00001/26.
