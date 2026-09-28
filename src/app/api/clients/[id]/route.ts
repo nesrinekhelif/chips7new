@@ -45,7 +45,7 @@ export const PUT = route<{ id: string }>(async ({ req, id }) => {
   const updated = await db.client.update({ where: { id }, data });
 
   return NextResponse.json({ id: updated.id, message: "Client mis à jour" });
-});
+}, { roles: ["administration", "gerant", "finance"] });
 
 export const DELETE = route<{ id: string }>(
   async ({ id }) => {

@@ -39,9 +39,11 @@ export const PATCH = route<Params>(
 );
 
 export const DELETE = route<Params>(
-  async ({ id: fichierId }) => {
+  async ({ params, id: fichierId }) => {
     const fichier = await db.commandeFichier.findUnique({ where: { id: fichierId } });
-    if (!fichier) return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
+    if (!fichier || fichier.commandeId !== lireId(params.id)) {
+      return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
+    }
 
     await deleteFile(fichier.cleStockage);
     await db.commandeFichier.delete({ where: { id: fichierId } });

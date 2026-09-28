@@ -1,11 +1,17 @@
 import { NextResponse } from "next/server";
-import { route } from "@/lib/api";
+import { jsonErreur, refusAcces, route } from "@/lib/api";
 import { solderCommande, detacherCommande } from "@/lib/finances";
 
-export const POST = route<{ id: string }>(async ({ req, id, session }) => {
+export const POST = route<{ id: string }>(async ({ req, id, session, droits }) => {
   const body = await req.json();
   const action = body.action as "solder" | "detacher";
   const saisiPar = session.user?.name || undefined;
+
+  // Retirer les versements d'une commande défait un encaissement : finance ou gérant seulement
+  if (action === "detacher") {
+    const refus = refusAcces(droits, { roles: ["finance", "gerant"] });
+    if (refus) return jsonErreur(403, refus);
+  }
 
   if (action === "solder") {
     const result = await solderCommande(
@@ -26,4 +32,4 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   }
 
   return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
-});
+}, { roles: ["finance", "administration", "gerant"] });

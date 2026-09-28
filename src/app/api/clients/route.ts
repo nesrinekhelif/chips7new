@@ -15,4 +15,4 @@ export const POST = route(async ({ req }) => {
 
   const client = await db.client.create({ data });
   return NextResponse.json({ id: client.id, message: "Client créé" }, { status: 201 });
-});
+}, { roles: ["administration", "gerant", "finance"] });

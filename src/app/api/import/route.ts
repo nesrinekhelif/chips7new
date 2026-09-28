@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
+import { authOptions, droits } from "@/lib/auth";
+import { jsonErreur, refusAcces } from "@/lib/api";
 import { getServerSession } from "next-auth";
 import { Prisma } from "@prisma/client";
 import * as XLSX from "xlsx";
@@ -146,6 +147,9 @@ function parseWorkbook(buffer: Buffer): ImportLigne[] {
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
+  // L'import crée et met à jour des commandes, des clients et des versements en masse
+  const refus = refusAcces(droits(session), { roles: ["gerant"], refus: "Import réservé au gérant" });
+  if (refus) return jsonErreur(403, refus);
 
   const formData = await req.formData();
   const file = formData.get("file") as File | null;

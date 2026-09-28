@@ -1,0 +1,87 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: chip7new-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chip7
+      POSTGRES_PASSWORD: chip7dev
+      POSTGRES_DB: chip7
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chip7 -d chip7"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    container_name: chip7new-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Développement : le dossier du projet est partagé avec le conteneur et
+  # `next dev` recharge le code à chaque sauvegarde → pas besoin de rebuild.
+  # (Le Dockerfile reste disponible pour une image de production : docker build -t chip7-app .)
+  app:
+    image: node:22-alpine
+    container_name: chip7new-app
+    restart: unless-stopped
+    working_dir: /app
+    command: >
+      sh -c "apk add --no-cache openssl >/dev/null
+      && npm install --no-audit --no-fund
+      && npx prisma generate
+      && npx next dev -H 0.0.0.0 -p 3000"
+    volumes:
+      - .:/app
+      # node_modules et .next restent dans des volumes Linux : on n'utilise pas
+      # ceux de Windows (binaires Prisma / SWC différents) et c'est plus rapide
+      - app_node_modules:/app/node_modules
+      - app_next:/app/.next
+    depends_on:
+      db:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://chip7:chip7dev@db:5432/chip7?schema=public
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-chip7-dev-secret-change-me}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: chip7-fichiers
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: admin123
+      ADMIN_NAME: Gerant
+      NODE_ENV: development
+      # Les dossiers Windows partagés ne signalent pas les modifications de fichiers :
+      # Next les détecte par scrutation
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+  miniodata:
+  app_node_modules:
+  app_next:

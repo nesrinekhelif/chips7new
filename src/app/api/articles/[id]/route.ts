@@ -67,7 +67,7 @@ export const PUT = route<{ id: string }>(async ({ req, id, session }) => {
   }
 
   return NextResponse.json({ id: updated.id, message: "Article mis à jour" });
-});
+}, { roles: ["gerant"], refus: "Le catalogue (prix unitaires) est réservé au gérant" });
 
 export const DELETE = route<{ id: string }>(async ({ id }) => {
   // Soft delete: deactivate instead of deleting
@@ -77,4 +77,4 @@ export const DELETE = route<{ id: string }>(async ({ id }) => {
   });
 
   return NextResponse.json({ message: "Article désactivé" });
-});
+}, { roles: ["gerant"], refus: "Le catalogue (prix unitaires) est réservé au gérant" });

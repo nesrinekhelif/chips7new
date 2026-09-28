@@ -16,9 +16,8 @@ next-env.d.ts
 .env.local
 .env*.local
 
-# Docker
-Dockerfile
-docker-compose.yml
+# Sauvegardes (scripts/sauvegarde.ps1)
+/sauvegardes/
 
 # Debug
 npm-debug.log*

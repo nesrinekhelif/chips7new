@@ -51,4 +51,4 @@ export const POST = route(async ({ req, session }) => {
   }
 
   return NextResponse.json({ id: article.id, message: "Article créé" }, { status: 201 });
-});
+}, { roles: ["gerant"], refus: "Le catalogue (prix unitaires) est réservé au gérant" });
