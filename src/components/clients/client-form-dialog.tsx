@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { clientSchema, normalizeMode } from "@/lib/validations/client";
 import { MODES } from "@/lib/modes";
+import { TypeMachineSelect, useTypesMachine } from "@/components/parametres/type-machine-select";
 import type { ClientRow } from "./clients-view";
 
 type FormValues = {
@@ -61,11 +62,14 @@ export function ClientFormDialog({
   onSaved: (message: string, id: number) => void;
 }) {
   const [serverError, setServerError] = useState<string | null>(null);
+  const typesMachine = useTypesMachine();
   const {
     register,
     handleSubmit,
     reset,
     setError,
+    watch,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(clientSchema),
@@ -143,7 +147,13 @@ export function ClientFormDialog({
               <Input id="localisation" {...register("localisation")} />
             </Field>
             <Field label="Type de machine" error={errors.typeMachine?.message} htmlFor="typeMachine">
-              <Input id="typeMachine" {...register("typeMachine")} />
+              <TypeMachineSelect
+                id="typeMachine"
+                types={typesMachine}
+                value={watch("typeMachine")}
+                onChange={(v) => setValue("typeMachine", v, { shouldDirty: true })}
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              />
             </Field>
             <Field label="Contour" error={errors.contour?.message} htmlFor="contour">
               <Input id="contour" {...register("contour")} />

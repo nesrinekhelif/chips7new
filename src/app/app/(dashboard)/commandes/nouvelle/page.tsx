@@ -28,6 +28,7 @@ import { CAS_B } from "@/lib/workflow";
 import { useToast } from "@/components/ui/toast";
 import { ClientPicker, type ClientOption } from "@/components/clients/client-picker";
 import { ClientFormDialog } from "@/components/clients/client-form-dialog";
+import { TypeMachineSelect, useTypesMachine } from "@/components/parametres/type-machine-select";
 
 const CANAUX = ["WhatsApp", "Email", "Téléphone", "Sur place"];
 
@@ -53,6 +54,7 @@ export default function NouvelleCommandePage() {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const typesMachine = useTypesMachine();
   const [clients, setClients] = useState<ClientOption[]>([]);
   // Création d'un client sans quitter la commande : null = dialogue fermé, sinon le nom pré-rempli
   const [nouveauClient, setNouveauClient] = useState<string | null>(null);
@@ -93,8 +95,11 @@ export default function NouvelleCommandePage() {
 
   function choisirClient(client: ClientOption | null) {
     update("clientId", client ? client.id : null);
+    if (!client) return;
     // Un client qui paie en espèces n'a pas de facture (donc pas de TVA)
-    if (client) update("avecFacture", !/^esp/i.test(client.modePaiement || ""));
+    update("avecFacture", !/^esp/i.test(client.modePaiement || ""));
+    // Machine habituelle du client, sans écraser un choix déjà fait
+    if (client.typeMachine) setForm((f: any) => (f.typeMachine ? f : { ...f, typeMachine: client.typeMachine }));
   }
 
   async function clientCree(message: string, id: number) {
@@ -349,10 +354,11 @@ export default function NouvelleCommandePage() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="typeMachine">Type machine</Label>
-                <Input
+                <TypeMachineSelect
                   id="typeMachine"
+                  types={typesMachine}
                   value={form.typeMachine}
-                  onChange={(e) => update("typeMachine", e.target.value)}
+                  onChange={(v) => update("typeMachine", v)}
                 />
               </div>
               <div className="space-y-2">

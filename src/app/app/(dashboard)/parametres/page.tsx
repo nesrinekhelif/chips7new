@@ -12,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Building2, FileText, Loader2, Lock, Save, Settings } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
+import { TypesMachineCard } from "@/components/parametres/types-machine-card";
 
 interface Parametres {
   tauxTva: number;
@@ -228,6 +229,8 @@ export default function ParametresPage() {
             </div>
           </CardContent>
         </Card>
+
+        <TypesMachineCard peutModifier={peutModifier} />
       </div>
     </form>
   );

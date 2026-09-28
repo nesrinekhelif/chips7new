@@ -410,6 +410,7 @@ model Parametres {
   telephone         String?
   email             String?
   identifiantFiscal String?  @map("identifiant_fiscal")
+  typesMachine      String[] @default([]) @map("types_machine") // liste proposée pour commandes et clients
   updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("parametres")

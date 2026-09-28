@@ -12,6 +12,7 @@ export interface ClientOption {
   localisation?: string | null;
   personnel?: string | null;
   modePaiement?: string | null;
+  typeMachine?: string | null;
 }
 
 const MAX_RESULTATS = 50;
