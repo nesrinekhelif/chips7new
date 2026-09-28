@@ -32,6 +32,9 @@ export async function POST(req: NextRequest) {
   if (!String(data.nomFichier ?? "").trim()) {
     return NextResponse.json({ error: "Le nom du fichier est obligatoire" }, { status: 400 });
   }
+  if (!String(data.typeCarton ?? "").trim()) {
+    return NextResponse.json({ error: "Le type de carton est obligatoire" }, { status: 400 });
+  }
 
   const prixChip7 = Number(data.prixChip7 ?? 0);
   const verse = Number(data.verse ?? 0);

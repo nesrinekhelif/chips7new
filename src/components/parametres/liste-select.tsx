@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { libelleValeur, type NomListe } from "@/lib/listes";
+import { cn } from "@/lib/utils";
 
 /** Valeurs d'une liste de Paramètres, en texte (liste vide tant qu'elle n'est pas chargée). */
 export function useListe(liste: NomListe): string[] {
@@ -26,12 +27,18 @@ export function ListeSelect({
   value,
   onChange,
   className,
+  obligatoire,
+  invalide,
   ...props
 }: Omit<React.SelectHTMLAttributes<HTMLSelectElement>, "value" | "onChange"> & {
   liste: NomListe;
   valeurs: string[];
   value: string;
   onChange: (value: string) => void;
+  /** Pas de « Non précisé » ; le contrôle reste au formulaire (pas de `required` natif). */
+  obligatoire?: boolean;
+  /** Champ obligatoire resté vide : bordure rouge. */
+  invalide?: boolean;
 }) {
   const horsListe = value !== "" && !valeurs.includes(value);
   return (
@@ -39,10 +46,14 @@ export function ListeSelect({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={className ?? "flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm"}
+        aria-invalid={invalide || undefined}
+        className={cn(
+          className ?? "flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm",
+          invalide && "border-destructive ring-1 ring-destructive"
+        )}
         {...props}
       >
-        <option value="">— Non précisé —</option>
+        <option value="">{obligatoire ? "— Choisir —" : "— Non précisé —"}</option>
         {valeurs.map((v) => (
           <option key={v} value={v}>
             {libelleValeur(liste, v)}

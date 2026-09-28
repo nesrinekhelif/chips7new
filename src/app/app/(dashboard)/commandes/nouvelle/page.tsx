@@ -63,6 +63,7 @@ export default function NouvelleCommandePage() {
   const [fichiers, setFichiers] = useState<FichierLocal[]>([]);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [cartonManquant, setCartonManquant] = useState(false);
   const [form, setForm] = useState<any>({
     clientId: null,
     nomFichier: "",
@@ -153,6 +154,20 @@ export default function NouvelleCommandePage() {
     e.preventDefault();
     if (!form.nomFichier.trim()) {
       toast({ title: "Nom du fichier obligatoire", variant: "error" });
+      return;
+    }
+    if (!form.typeCarton) {
+      setCartonManquant(true);
+      toast({
+        title: "Type de carton obligatoire",
+        description: typesCarton.length
+          ? "Choisissez le type de carton dans « Caractéristiques techniques »."
+          : "La liste des types de carton est vide : ajoutez-les d'abord dans Paramètres.",
+        variant: "error",
+      });
+      const champ = document.getElementById("typeCarton");
+      champ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      champ?.focus({ preventScroll: true });
       return;
     }
     setSaving(true);
@@ -352,14 +367,20 @@ export default function NouvelleCommandePage() {
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="typeCarton">Type carton</Label>
+                <Label htmlFor="typeCarton">Type carton *</Label>
                 <ListeSelect
                   id="typeCarton"
                   liste="types-carton"
                   valeurs={typesCarton}
                   value={form.typeCarton}
-                  onChange={(v) => update("typeCarton", v)}
+                  onChange={(v) => {
+                    update("typeCarton", v);
+                    if (v) setCartonManquant(false);
+                  }}
+                  obligatoire
+                  invalide={cartonManquant}
                 />
+                {cartonManquant && <p className="text-xs text-destructive">Le type de carton est obligatoire</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="typeMachine">Type machine</Label>
