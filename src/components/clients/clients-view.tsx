@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, MoreHorizontal, Pencil, Plus, Receipt, Search, Trash2, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -69,10 +70,7 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
 
   const refresh = () => startTransition(() => router.refresh());
 
-  const openCreate = () => {
-    setEditing(null);
-    setFormOpen(true);
-  };
+  // La création se fait sur sa page (/app/clients/nouveau) ; le dialogue sert à la modification
   const openEdit = (c: ClientRow) => {
     setEditing(c);
     setFormOpen(true);
@@ -116,8 +114,10 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
             {query ? `${filtered.length} / ${clients.length} client(s)` : `${clients.length} client(s)`}
           </p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus /> Nouveau client
+        <Button asChild>
+          <Link href="/app/clients/nouveau">
+            <Plus /> Nouveau client
+          </Link>
         </Button>
       </div>
 
@@ -228,7 +228,7 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
         onOpenChange={setFormOpen}
         onSaved={(message) => {
           setFormOpen(false);
-          toast({ title: editing ? "Client mis à jour" : "Client créé", description: message, variant: "success" });
+          toast({ title: "Client mis à jour", description: message, variant: "success" });
           refresh();
         }}
       />
