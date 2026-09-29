@@ -3,12 +3,13 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { ErreurApi, lireCorps, route } from "@/lib/api";
-import { DEVIS, calculerDevis, devisModifiable, numeroDevis, totalLigne } from "@/lib/devis";
-import { devisDeLaCommande } from "@/lib/devis-serveur";
+import { DEVIS, calculerDevis, devisModifiable, estAvenantEnCours, numeroDevis, totalLigne } from "@/lib/devis";
+import { devisDeLaCommande, whereDevisCourant } from "@/lib/devis-serveur";
 import { getParametres } from "@/lib/parametres";
 import { STATUTS } from "@/lib/workflow";
 
-// Devis d'une commande : lecture des versions, enregistrement du brouillon.
+// Devis d'une commande : lecture des versions, enregistrement du brouillon
+// (à la réception, ou brouillon d'avenant après confirmation).
 // Le statut du devis n'avance que par les actions de la procédure (/api/commandes/[id]/actions).
 
 /** "" → null : champ de formulaire vidé. */
@@ -47,16 +48,19 @@ export const PUT = route<{ id: string }>(
       include: { client: { select: { coefficientMarge: true } } },
     });
     if (!commande) throw new ErreurApi(404, "Commande introuvable");
-    if (commande.statut !== STATUTS.RECUE) {
-      throw new ErreurApi(409, `Devis non modifiable : la commande est au statut « ${commande.statut} »`);
-    }
 
     try {
       await db.$transaction(async (tx) => {
         const courant = await tx.devis.findFirst({
-          where: { commandeId: id, statut: { not: DEVIS.REMPLACE } },
+          where: { commandeId: id, ...whereDevisCourant },
           orderBy: { version: "desc" },
         });
+        // Hors réception, seul un brouillon d'avenant se modifie (commande ni clôturée ni annulée)
+        const avenant =
+          estAvenantEnCours(courant) && commande.statut !== STATUTS.CLOTUREE && commande.statut !== STATUTS.ANNULEE;
+        if (commande.statut !== STATUTS.RECUE && !avenant) {
+          throw new ErreurApi(409, `Devis non modifiable : la commande est au statut « ${commande.statut} »`);
+        }
         if (courant && !devisModifiable(courant.statut)) {
           throw new ErreurApi(409, `Devis non modifiable : il est au statut « ${courant.statut} »`);
         }

@@ -12,11 +12,11 @@ import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
 import {
-  AlertTriangle, Clock, FileText, History, Info, Loader2, Lock, Plus, Save, Trash2,
+  AlertTriangle, Clock, FilePen, FileText, History, Info, Loader2, Lock, Plus, Save, Trash2,
 } from "lucide-react";
 import { cn, formatDA, formatDate } from "@/lib/utils";
 import { CAS_B, STATUTS } from "@/lib/workflow";
-import { DEVIS, arrondi2, calculerDevis, totalLigne } from "@/lib/devis";
+import { DEVIS, arrondi2, calculerDevis, estAvenantEnCours, totalLigne } from "@/lib/devis";
 import { useToast } from "@/components/ui/toast";
 
 // ─────────────────────────── Contrat d'API (GET/PUT /api/commandes/[id]/devis) ───────────────────────────
@@ -58,6 +58,9 @@ export interface DevisDTO {
   dateValidationClient: string | null;
   dateRefus: string | null;
   createdAt?: string | null;
+  /** Lot 5 : version créée par l'action « Établir un avenant » (écart de montant après confirmation). */
+  avenant?: boolean;
+  motifAvenant?: string | null;
   lignes: DevisLigneDTO[];
   modifiable: boolean;
 }
@@ -256,7 +259,11 @@ export function DevisPanel({
 
   const courant = data?.courant ?? null;
   const recue = commande.statut === STATUTS.RECUE;
-  const editable = aLeRole && recue && (courant ? courant.modifiable : true);
+  // Avenant (lot 5) : brouillon modifiable même après confirmation, si l'API le déclare modifiable
+  const avenantEnCours = estAvenantEnCours(courant);
+  const avenantModifiable =
+    avenantEnCours && commande.statut !== STATUTS.CLOTUREE && commande.statut !== STATUTS.ANNULEE;
+  const editable = aLeRole && (courant ? courant.modifiable && (recue || avenantModifiable) : recue);
 
   // Articles actifs : chargés seulement si l'utilisateur peut éditer
   useEffect(() => {
@@ -298,6 +305,9 @@ export function DevisPanel({
   const preliminaire = courant?.estimationPreliminaire || (casBNonConverti && recue);
   const precedentes = data.versions.filter((v) => v.id !== courant?.id);
   const ech = data.echeances;
+  // Version en vigueur pendant un avenant : la dernière version acceptée
+  const enVigueur = avenantEnCours ? data.versions.find((v) => v.statut === DEVIS.ACCEPTE) ?? null : null;
+
 
   // ── Édition ──
   const majForm = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f));
@@ -397,6 +407,9 @@ export function DevisPanel({
       }
     : null;
   const previsu = editable && modifie ? apercu(form, avecFacture, tauxTvaParam) : null;
+  // Écart de l'avenant (montant enregistré, ou estimation si modifications en cours) avec la version en vigueur
+  const ecartAvenant =
+    enVigueur && courant ? r2((previsu && !previsu.coefInconnu ? previsu.du : courant.montant) - enVigueur.montant) : null;
 
   const lignesAffichees = editable ? null : courant?.lignes ?? [];
 
@@ -413,6 +426,7 @@ export function DevisPanel({
                 <Badge className={DEVIS_BADGE[courant.statut] || "badge-neutral"}>{courant.statut}</Badge>
               )}
               {courant && courant.version > 1 && <Badge variant="neutral">Version {courant.version}</Badge>}
+              {courant?.avenant && <Badge variant="priority">Avenant</Badge>}
             </CardTitle>
             <CardDescription className="mt-1">
               {courant
@@ -425,7 +439,7 @@ export function DevisPanel({
           {editable && (
             <Button onClick={enregistrer} disabled={saving || (courant ? !modifie : form.lignes.length === 0)}>
               {saving ? <Loader2 className="animate-spin" /> : <Save />}
-              Enregistrer le brouillon
+              {avenantEnCours ? "Enregistrer l'avenant" : "Enregistrer le brouillon"}
             </Button>
           )}
         </div>
@@ -434,6 +448,31 @@ export function DevisPanel({
       <CardContent className="space-y-5">
         {/* Alertes */}
         <div className="space-y-2 empty:hidden">
+          {avenantEnCours && (
+            <Alerte ton="warning" icone={<FilePen className="h-4 w-4" />}>
+              <span className="font-semibold">Avenant en cours</span>
+              {courant?.motifAvenant ? ` — motif : ${courant.motifAvenant}` : ""}.{" "}
+              {enVigueur ? (
+                <>
+                  La version acceptée <span className="font-mono">{enVigueur.numeroDevis}</span> (
+                  {formatDA(enVigueur.montant)}) reste en vigueur jusqu&apos;à la validation de l&apos;avenant par le
+                  gérant
+                  {ecartAvenant !== null && ecartAvenant !== 0 && (
+                    <>
+                      {" "}— écart {ecartAvenant > 0 ? "+" : "−"}
+                      {formatDA(Math.abs(ecartAvenant))}
+                    </>
+                  )}
+                  .
+                </>
+              ) : (
+                "La version acceptée reste en vigueur jusqu'à la validation de l'avenant par le gérant."
+              )}{" "}
+              {editable
+                ? "Modifiez les lignes puis enregistrez ; l'avenant se valide (ou s'abandonne) dans la procédure."
+                : "L'avenant se valide (ou s'abandonne) dans la procédure."}
+            </Alerte>
+          )}
           {preliminaire && (
             <Alerte ton="warning" icone={<Info className="h-4 w-4" />}>
               Estimation préliminaire — tracé à valider après conversion
@@ -466,7 +505,7 @@ export function DevisPanel({
               </Alerte>
             )
           )}
-          {!editable && courant?.statut === DEVIS.BROUILLON && recue && !aLeRole && (
+          {!editable && courant?.statut === DEVIS.BROUILLON && (recue || avenantEnCours) && !aLeRole && (
             <Alerte ton="neutral" icone={<Lock className="h-4 w-4" />}>
               Modification réservée au service technique et au gérant
             </Alerte>
@@ -764,10 +803,14 @@ export function DevisPanel({
                 >
                   <span className="font-mono text-xs font-medium">{v.numeroDevis}</span>
                   <Badge className={DEVIS_BADGE[v.statut] || "badge-neutral"}>{v.statut}</Badge>
+                  {v.avenant && <Badge variant="priority">Avenant</Badge>}
                   <span className="font-mono text-xs">{formatDA(v.montant)}</span>
                   {v.createdAt && <span className="text-xs text-muted-foreground">{formatDate(v.createdAt)}</span>}
                   {v.motifAjustement && (
                     <span className="w-full text-xs text-muted-foreground">Motif : {v.motifAjustement}</span>
+                  )}
+                  {v.avenant && v.motifAvenant && (
+                    <span className="w-full text-xs text-muted-foreground">Motif de l&apos;avenant : {v.motifAvenant}</span>
                   )}
                 </div>
               ))}

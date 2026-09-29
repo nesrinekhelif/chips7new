@@ -26,6 +26,7 @@ import { DevisPanel } from "@/components/commandes/devis-panel";
 import { FichiersPanel, type FichierEntry } from "@/components/commandes/fichiers-panel";
 import { DocumentsPanel } from "@/components/commandes/documents-panel";
 import { LogistiquePanel } from "@/components/commandes/logistique-panel";
+import { FinancePanel } from "@/components/commandes/finance-panel";
 import { useToast } from "@/components/ui/toast";
 
 interface CommandeDetail {
@@ -127,6 +128,8 @@ export default function CommandeDetailPage() {
   const [version, setVersion] = useState(0);
   // Incrémenté après une action de procédure : la section Devis se recharge (statut, versions…)
   const [devisRefresh, setDevisRefresh] = useState(0);
+  // Incrémenté à chaque rechargement de la fiche (action, paiement, fichier) : le bloc Finance se recharge
+  const [financeRefresh, setFinanceRefresh] = useState(0);
 
   const load = useCallback(async () => {
     const [cmdRes, fichRes, docRes] = await Promise.all([
@@ -153,6 +156,7 @@ export default function CommandeDetailPage() {
       setTentatives([]);
       setErreurDocuments(docData.error || "Impossible de charger les documents");
     }
+    setFinanceRefresh((v) => v + 1);
     setLoading(false);
   }, [id]);
 
@@ -322,6 +326,8 @@ export default function CommandeDetailPage() {
         refresh={devisRefresh}
         onSaved={() => setVersion((v) => v + 1)}
       />
+
+      <FinancePanel commande={commande} refresh={financeRefresh} />
 
       <div className="grid md:grid-cols-2 gap-6">
         {/* Technical details */}

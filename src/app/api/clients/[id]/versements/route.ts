@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ErreurApi, route } from "@/lib/api";
+import { db } from "@/lib/db";
 import { enregistrer, annuler, FinanceError } from "@/lib/finances";
 
 export const POST = route<{ id: string }>(async ({ req, id, session }) => {
@@ -25,9 +26,14 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
       autoriserTropPercu: body.autoriserTropPercu,
     });
 
-    return NextResponse.json({ id: versementId, message: "Versement enregistré" }, { status: 201 });
+    // Numéro de reçu attribué à l'enregistrement (null pour un avoir)
+    const recu = await db.versement.findUnique({ where: { id: versementId }, select: { numeroRecu: true } });
+    return NextResponse.json(
+      { id: versementId, numeroRecu: recu?.numeroRecu ?? null, message: "Versement enregistré" },
+      { status: 201 }
+    );
   } catch (e) {
     if (e instanceof FinanceError) throw new ErreurApi(400, e.message);
     throw new ErreurApi(500, "Erreur interne");
   }
-});
+}, { roles: ["finance", "administration", "gerant"] });

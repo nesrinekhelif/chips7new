@@ -44,6 +44,8 @@ import {
 } from "@/lib/utils";
 import { CAS_B } from "@/lib/workflow";
 import { useToast } from "@/components/ui/toast";
+import { BadgeFinancier } from "@/components/commandes/finance-panel";
+import { LISTE_STATUTS_FINANCIERS } from "@/lib/finance-statut";
 
 interface Commande {
   id: number;
@@ -68,6 +70,8 @@ interface Commande {
   code_fichier: string | null;
   type_entree: string;
   avec_facture: boolean;
+  /** Lot 5 : statut financier calculé par l'API (lib/finance-statut). */
+  statut_financier?: string | null;
 }
 
 const TYPES_ENTREE = [
@@ -85,6 +89,7 @@ export default function CommandesPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [search, setSearch] = useState("");
   const [statutFilter, setStatutFilter] = useState("all");
+  const [financeFilter, setFinanceFilter] = useState("all");
   const [editing, setEditing] = useState<Commande | null>(null);
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
@@ -114,8 +119,12 @@ export default function CommandesPage() {
       c.nom_fichier.toLowerCase().includes(search.toLowerCase()) ||
       (c.client_nom || "").toLowerCase().includes(search.toLowerCase());
     const matchStatut = statutFilter === "all" || c.statut === statutFilter;
-    return matchSearch && matchStatut;
+    const matchFinance = financeFilter === "all" || c.statut_financier === financeFilter;
+    return matchSearch && matchStatut && matchFinance;
   });
+
+  // Statuts financiers présents dans la liste (valeurs calculées par l'API), dans l'ordre de lib/finance-statut
+  const statutsFinanciers = LISTE_STATUTS_FINANCIERS.filter((s) => commandes.some((c) => c.statut_financier === s));
 
   async function handleUpdate(id: number, data: any) {
     const res = await fetch(`/api/commandes/${id}`, {
@@ -197,6 +206,21 @@ export default function CommandesPage() {
               </option>
             ))}
           </select>
+          {statutsFinanciers.length > 0 && (
+            <select
+              value={financeFilter}
+              onChange={(e) => setFinanceFilter(e.target.value)}
+              className="h-11 rounded-md border border-input bg-white px-3 text-sm"
+              aria-label="Statut financier"
+            >
+              <option value="all">Tous les statuts financiers</option>
+              {statutsFinanciers.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          )}
         </CardContent>
       </Card>
 
@@ -211,6 +235,7 @@ export default function CommandesPage() {
                 <TableHead>Client</TableHead>
                 <TableHead>Date</TableHead>
                 <TableHead>Statut</TableHead>
+                <TableHead>Finance</TableHead>
                 <TableHead className="text-right">Prix</TableHead>
                 <TableHead className="text-right">Versé</TableHead>
                 <TableHead className="text-right">Reste</TableHead>
@@ -220,13 +245,13 @@ export default function CommandesPage() {
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
                     Chargement…
                   </TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
                     Aucune commande trouvée.
                   </TableCell>
                 </TableRow>
@@ -259,6 +284,9 @@ export default function CommandesPage() {
                       <Badge className={STATUT_BADGE[cmd.statut] || "badge-neutral"}>
                         {cmd.statut}
                       </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <BadgeFinancier statut={cmd.statut_financier} />
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs">
                       {formatDA(cmd.prix_chip7, 0)}
@@ -435,6 +463,11 @@ function CommandeDialog({
             <div className="space-y-2">
               <Label>Prix CHIP7 (DA)</Label>
               <Input type="number" step="0.01" value={form.prixChip7 || ""} onChange={(e) => update("prixChip7", Number(e.target.value))} />
+              {commande && (
+                <p className="text-xs text-muted-foreground">
+                  Commande avec devis accepté : le montant vient du devis, il se modifie par un avenant (fiche commande).
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Versement initial (DA)</Label>
@@ -471,7 +504,14 @@ function CommandeDialog({
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Annuler</Button>
-          <Button onClick={() => onSave(form)}>
+          <Button
+            onClick={() => {
+              if (!commande) return onSave(form);
+              const { prixChip7, ...reste } = form;
+              const prixModifie = Number(prixChip7 || 0) !== Number(commande.prix_chip7 || 0);
+              onSave(prixModifie ? form : reste);
+            }}
+          >
             {commande ? "Mettre à jour" : "Créer"}
           </Button>
         </DialogFooter>

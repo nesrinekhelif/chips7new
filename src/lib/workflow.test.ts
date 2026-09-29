@@ -566,3 +566,136 @@ describe("étape 10 — livreur et tentatives", () => {
     expect(avec.sort()).toEqual(["confirmer_livraison", "echec_livraison", "expedier"]);
   });
 });
+
+describe("lot 5 — facture", () => {
+  const ctx = { maintenant: T, par: "finance" };
+  const pret = dossier({
+    statut: STATUTS.BL_EMIS,
+    avecFacture: true,
+    prix: 11900,
+    reste: 11900,
+    devisStatut: DEVIS.ACCEPTE,
+    devisMontant: 11900,
+    devisNbLignes: 2,
+    devisAccepteMontant: 11900,
+    docActifs: { BL: "BL 01545/26" },
+  });
+
+  it("émission : avec facture seulement, BL actif, devis = commande, aucune facture active", () => {
+    const a = action("emettre_facture");
+    expect(a.facture).toBe("emettre");
+    expect(a.vers).toBeUndefined();
+    expect(a.roles).toEqual(["finance", "gerant"]);
+    expect(verifier(a, pret, {}).ok).toBe(true);
+    expect(actionsDisponibles({ ...pret, avecFacture: false }).map((x) => x.id)).not.toContain("emettre_facture");
+    expect(actionsDisponibles({ ...pret, factureNumero: "FAC 00001/26" }).map((x) => x.id)).not.toContain("emettre_facture");
+    expect(verifier(a, { ...pret, docActifs: {} }, {}).erreurs.join()).toContain("BL actif");
+    const ecart = verifier(a, { ...pret, prix: 12000 }, {});
+    expect(ecart.ok).toBe(false);
+    expect(ecart.erreurs.join()).toContain("avenant requis");
+    expect(verifier(a, { ...pret, statut: STATUTS.PRETE_LIVRAISON }, {}).ok).toBe(false);
+    expect(a.effets?.(pret, {}, ctx) ?? {}).toEqual({});
+  });
+
+  it("annulation : gérant, motif, facture active, commande non clôturée", () => {
+    const a = action("annuler_facture");
+    const f = { ...pret, factureNumero: "FAC 00001/26", factureMontantTtc: 11900 };
+    expect(a.facture).toBe("annuler");
+    expect(a.roles).toEqual(["gerant"]);
+    expect(actionsDisponibles(pret).map((x) => x.id)).not.toContain("annuler_facture");
+    expect(verifier(a, f, {}).ok).toBe(false);
+    expect(verifier(a, f, { motif: "Erreur d'adresse" }).ok).toBe(true);
+    expect(verifier(a, { ...f, statut: STATUTS.CLOTUREE }, { motif: "x" }).ok).toBe(false);
+  });
+
+  it("une commande avec facture active ne s'annule pas", () => {
+    const f = { ...pret, factureNumero: "FAC 00001/26" };
+    expect(verifier(action("annuler"), f, { motif: "x" }).erreurs.join()).toContain("Facture annulée");
+    expect(verifier(action("annuler"), pret, { motif: "x" }).ok).toBe(true);
+  });
+
+  it("clôture : facture émise et rapprochement sans écart (sauf import)", () => {
+    const livree = { ...pret, statut: STATUTS.LIVREE, blSigneLe: T, fichiers: { TRACE_CLIENT: 1 }, reste: 0 };
+    const sansFacture = verifier(action("cloturer"), livree, {});
+    expect(sansFacture.erreurs.join()).toContain("Facture émise");
+    const facturee = { ...livree, factureNumero: "FAC 00001/26", factureMontantTtc: 11900 };
+    expect(verifier(action("cloturer"), facturee, {}).ok).toBe(true);
+    // Facture d'un autre montant : écart
+    const r = verifier(action("cloturer"), { ...facturee, factureMontantTtc: 10000 }, {});
+    expect(r.erreurs.join()).toContain("Rapprochement");
+    // Trop-perçu : encaissé ≠ montant dû
+    expect(verifier(action("cloturer"), { ...facturee, reste: -100 }, {}).ok).toBe(false);
+    // Import : dispensé
+    expect(verifier(action("cloturer"), { ...livree, origine: "IMPORT", factureMontantTtc: 1 }, {}).ok).toBe(true);
+  });
+
+  it("parcours avec facture : BL, facture, livraison, encaissement, clôture", () => {
+    let d: Dossier = { ...pret, modeReception: "RETRAIT" };
+    d = appliquer(d, "emettre_facture");
+    d = { ...d, factureNumero: "FAC 00001/26", factureMontantTtc: 11900, fichiers: { TRACE_CLIENT: 1, BL_SIGNE: 1 } };
+    d = appliquer(d, "remettre_client", { recuPar: "M. Client", identiteVerifiee: true });
+    expect(verifier(action("cloturer"), d, {}).ok).toBe(false);
+    d = { ...d, reste: 0 };
+    d = appliquer(d, "cloturer");
+    expect(d.statut).toBe(STATUTS.CLOTUREE);
+  });
+});
+
+describe("lot 5 — avenant", () => {
+  const ctx = { maintenant: T, par: "gerant" };
+  const confirmee = dossier({
+    statut: STATUTS.EN_PRODUCTION,
+    prix: 10000,
+    reste: 10000,
+    devisStatut: DEVIS.ACCEPTE,
+    devisMontant: 10000,
+    devisNbLignes: 2,
+    devisAccepteMontant: 10000,
+  });
+  const enCours = { ...confirmee, devisStatut: DEVIS.BROUILLON, devisAvenant: true, devisMontant: 12000 };
+
+  it("établir : gérant, motif, devis accepté, pas de facture ni d'avenant en cours", () => {
+    const a = action("etablir_avenant");
+    expect(a.avenant).toBe("etablir");
+    expect(a.roles).toEqual(["gerant"]);
+    expect(a.vers).toBeUndefined();
+    expect(verifier(a, confirmee, {}).ok).toBe(false);
+    expect(verifier(a, confirmee, { motif: "Ajout de rainage" }).ok).toBe(true);
+    expect(actionsDisponibles({ ...confirmee, factureNumero: "FAC 00001/26" }).map((x) => x.id)).not.toContain(
+      "etablir_avenant"
+    );
+    expect(actionsDisponibles(enCours).map((x) => x.id)).not.toContain("etablir_avenant");
+    expect(verifier(a, { ...confirmee, statut: STATUTS.DEVIS_ENVOYE }, { motif: "x" }).ok).toBe(false);
+    expect(verifier(a, { ...confirmee, statut: STATUTS.CLOTUREE }, { motif: "x" }).ok).toBe(false);
+    expect(verifier(a, { ...confirmee, statut: STATUTS.LIVREE }, { motif: "x" }).ok).toBe(true);
+  });
+
+  it("valider : avenant communiqué, le montant dû devient celui de l'avenant", () => {
+    const a = action("valider_avenant");
+    expect(a.avenant).toBe("valider");
+    expect(actionsDisponibles(confirmee).map((x) => x.id)).not.toContain("valider_avenant");
+    expect(actionsDisponibles({ ...enCours, devisNbLignes: 0 }).map((x) => x.id)).not.toContain("valider_avenant");
+    expect(verifier(a, enCours, {}).erreurs.join()).toContain("Avenant communiqué au client");
+    expect(verifier(a, enCours, { communique: true }).ok).toBe(true);
+    expect(a.effets?.(enCours, { communique: true }, ctx)).toEqual({ prixChip7: 12000 });
+    expect(a.effetsDevis?.(enCours, { communique: true }, ctx)).toMatchObject({ statut: DEVIS.ACCEPTE });
+    const d = appliquer(enCours, "valider_avenant", { communique: true });
+    expect(d.prix).toBe(12000);
+    expect(d.devisStatut).toBe(DEVIS.ACCEPTE);
+  });
+
+  it("abandonner : l'avenant est refusé, la version acceptée reste en vigueur", () => {
+    const a = action("abandonner_avenant");
+    expect(actionsDisponibles(enCours).map((x) => x.id)).toEqual(
+      expect.arrayContaining(["valider_avenant", "abandonner_avenant"])
+    );
+    expect(verifier(a, enCours, {}).ok).toBe(false);
+    expect(a.effetsDevis?.(enCours, { motif: "Client refuse" }, ctx)).toMatchObject({ statut: DEVIS.REFUSE });
+    expect(a.effets).toBeUndefined();
+  });
+
+  it("un écart devis / commande bloque la facture tant que l'avenant n'est pas validé", () => {
+    const f = { ...enCours, statut: STATUTS.BL_EMIS, avecFacture: true, docActifs: { BL: "BL 01545/26" } };
+    expect(verifier(action("emettre_facture"), f, {}).erreurs.join()).toContain("Aucun avenant en cours");
+  });
+});

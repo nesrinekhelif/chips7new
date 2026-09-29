@@ -122,3 +122,16 @@ describe("echeances", () => {
     expect(e.valableJusquau).not.toBeNull();
   });
 });
+
+describe("devis courant et avenant (lot 5)", () => {
+  it("un avenant abandonné n'est pas le devis courant", async () => {
+    const { estDevisCourant, estAvenantEnCours } = await import("./devis");
+    expect(estDevisCourant({ statut: "Accepté" })).toBe(true);
+    expect(estDevisCourant({ statut: "Remplacé" })).toBe(false);
+    expect(estDevisCourant({ statut: "Refusé" })).toBe(true);
+    expect(estDevisCourant({ statut: "Refusé", avenant: true })).toBe(false);
+    expect(estAvenantEnCours({ statut: "Brouillon", avenant: true })).toBe(true);
+    expect(estAvenantEnCours({ statut: "Brouillon" })).toBe(false);
+    expect(estAvenantEnCours(null)).toBe(false);
+  });
+});

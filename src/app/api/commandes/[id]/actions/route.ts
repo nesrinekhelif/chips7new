@@ -5,6 +5,7 @@ import { DEVIS } from "@/lib/devis";
 import { creerNouvelleVersion } from "@/lib/devis-serveur";
 import { appliquerTentative, emettreDocuments } from "@/lib/documents-serveur";
 import { chargerDossier } from "@/lib/dossier";
+import { annulerFacture, emettreFacture } from "@/lib/factures-serveur";
 import { recalculerCommandes } from "@/lib/finances";
 import {
   actionsDisponibles,
@@ -17,7 +18,8 @@ import {
 } from "@/lib/workflow";
 
 // Actions de la procédure (lib/workflow) : seul chemin pour faire avancer une commande (et son devis).
-// Dans la même transaction : effets commande / devis, tentative de livraison, documents figés (OP, BL), historique.
+// Dans la même transaction : effets commande / devis, avenant, tentative de livraison, documents figés (OP, BL),
+// facture (émission / annulation), historique.
 
 export const GET = route<{ id: string }>(async ({ id, droits }) => {
   const charge = await chargerDossier(id);
@@ -51,7 +53,7 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
 
   const charge = await chargerDossier(id);
   if (!charge) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
-  const { commande, devis, dossier } = charge;
+  const { commande, devis, devisAccepteId, dossier } = charge;
 
   const { roles, estAdmin, nom } = droits;
   if (!peutAgir(action, roles, estAdmin)) {
@@ -83,10 +85,23 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
     if (devis && action.nouvelleVersionDevis) {
       await creerNouvelleVersion(tx, devis.id, commande.numeroCommande);
     }
+    // Avenant : copie de la version acceptée (qui reste en vigueur) ; à la validation, l'ancienne est remplacée
+    if (action.avenant === "etablir" && devisAccepteId) {
+      const motif = String(saisie.motif ?? "").trim();
+      await creerNouvelleVersion(tx, devisAccepteId, commande.numeroCommande, { motif });
+    }
+    if (action.avenant === "valider" && devis) {
+      await tx.devis.updateMany({
+        where: { commandeId: id, statut: DEVIS.ACCEPTE, id: { not: devis.id } },
+        data: { statut: DEVIS.REMPLACE },
+      });
+    }
     if (action.tentative) await appliquerTentative(tx, id, action.tentative, saisie, ctx, commande);
     // Instantanés construits après les effets (type de lame, adresse, délai…)
     const documents = await emettreDocuments(tx, id, demandes, ctx);
     const numeros = documents.map((d) => d.numero);
+    if (action.facture === "emettre") numeros.push((await emettreFacture(tx, id, ctx)).numero);
+    if (action.facture === "annuler") await annulerFacture(tx, id, String(saisie.motif ?? ""), ctx);
     const commentaire = action.commentaire?.(dossier, saisie) ?? action.label;
     await tx.historiqueStatut.create({
       data: {
@@ -101,7 +116,7 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
     return numeros;
   });
 
-  // Le montant a pu changer (validation du devis) : recalculer versé / reste à payer
+  // Le montant a pu changer (validation du devis ou d'un avenant) : recalculer versé / reste à payer
   if ("prixChip7" in effets) await recalculerCommandes([id]);
 
   return NextResponse.json({ message: action.label, ancienStatut: commande.statut, nouveauStatut, documents: emis });

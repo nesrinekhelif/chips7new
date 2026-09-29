@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { toPlain } from "@/lib/serialize";
 import { CAS_B, STATUTS } from "@/lib/workflow";
 import { prochainNumero } from "@/lib/numerotation";
+import { statutFinancier } from "@/lib/finance-statut";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -15,13 +16,30 @@ export async function GET() {
   // Clés en snake_case : c'est ce que lisent les pages /commandes et /kanban
   const commandes = await db.$queryRaw<Array<Record<string, unknown>>>`
     SELECT c.*, cl.nom AS client_nom,
-           (SELECT COUNT(*) FROM commande_fichiers f WHERE f.commande_id = c.id)::int AS nb_fichiers
+           (SELECT COUNT(*) FROM commande_fichiers f WHERE f.commande_id = c.id)::int AS nb_fichiers,
+           EXISTS (SELECT 1 FROM factures fa WHERE fa.commande_id = c.id AND fa.annulee_le IS NULL) AS facture_active
     FROM commandes c
     LEFT JOIN clients cl ON c.client_id = cl.id
     ORDER BY c.date_commande DESC, c.id DESC
   `;
 
-  return NextResponse.json(commandes.map(toPlain));
+  // statut_financier : calculé (lib/finance-statut)
+  return NextResponse.json(
+    commandes.map((row) => {
+      const c = toPlain(row);
+      return {
+        ...c,
+        statut_financier: statutFinancier({
+          statut: String(c.statut),
+          prix: Number(c.prix_chip7),
+          verse: Number(c.verse),
+          reste: Number(c.reste_a_payer),
+          avecFacture: Boolean(c.avec_facture),
+          factureActive: Boolean(c.facture_active),
+        }),
+      };
+    })
+  );
 }
 
 export async function POST(req: NextRequest) {

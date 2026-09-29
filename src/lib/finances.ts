@@ -33,6 +33,7 @@ export const TYPES = ["versement", "avoir", "remboursement"] as const;
 export { MODES } from "./modes";
 import { MODES } from "./modes";
 import { STATUTS, STATUTS_DUS } from "./workflow";
+import { prochainNumero } from "./numerotation";
 
 function D(value: unknown): number {
   if (value === null || value === undefined || value === "") return 0;
@@ -173,29 +174,34 @@ export async function enregistrer(
     parts = await validerAffectations(clientId, mt, opts.affectations, opts.autoriserTropPercu);
   }
 
-  const versement = await db.versement.create({
-    data: {
-      clientId,
-      type,
-      dateVersement: jour,
-      montant: new Prisma.Decimal(mt),
-      mode: opts.mode ?? null,
-      reference: (opts.reference ?? "").trim() || null,
-      note: (opts.note ?? "").trim() || null,
-      source: opts.source ?? "saisie",
-      saisiPar: opts.saisiPar ?? null,
-    },
-  });
-
-  for (const p of parts) {
-    await db.versementAffectation.create({
+  // Versement, reçu (REC, suite sans trou : numéro non consommé en cas d'échec) et affectations ensemble
+  const versement = await db.$transaction(async (tx) => {
+    const numeroRecu = type === "avoir" ? null : await prochainNumero("REC", tx);
+    const v = await tx.versement.create({
       data: {
-        versementId: versement.id,
-        commandeId: p.commandeId,
-        montant: new Prisma.Decimal(p.montant),
+        clientId,
+        type,
+        dateVersement: jour,
+        montant: new Prisma.Decimal(mt),
+        mode: opts.mode ?? null,
+        reference: (opts.reference ?? "").trim() || null,
+        note: (opts.note ?? "").trim() || null,
+        source: opts.source ?? "saisie",
+        saisiPar: opts.saisiPar ?? null,
+        numeroRecu,
       },
     });
-  }
+    for (const p of parts) {
+      await tx.versementAffectation.create({
+        data: {
+          versementId: v.id,
+          commandeId: p.commandeId,
+          montant: new Prisma.Decimal(p.montant),
+        },
+      });
+    }
+    return v;
+  });
 
   await recalculerCommandes(parts.map((p) => p.commandeId));
   return versement.id;
@@ -708,6 +714,7 @@ export async function listeVersements(clientId: number, inclureAnnules = true) {
     annuleMotif: v.annuleMotif,
     annulePar: v.annulePar,
     annuleLe: v.annuleLe?.toISOString() ?? null,
+    numeroRecu: v.numeroRecu,
     affecte: v.affecte,
   })) as VersementRow[];
 }

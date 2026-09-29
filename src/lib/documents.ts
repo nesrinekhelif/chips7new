@@ -2,14 +2,19 @@
 // Pur (aucun accès base) : numéros, instantanés (modèles §5.3 / §5.4 de la procédure) et formats API.
 // L'écriture en base se fait dans la transaction des actions (lib/documents-serveur).
 
+import type { DonneesFacture } from "./factures";
 import { estCasB } from "./workflow";
 
 export const TYPES_DOCUMENT = ["OP", "BL"] as const;
 export type TypeDocument = (typeof TYPES_DOCUMENT)[number];
 
-export const TYPE_DOCUMENT_LABELS: Record<TypeDocument, string> = {
+/** Types affichés dans le panneau Documents : OP, BL et factures (FAC, table `factures`, lib/factures). */
+export type TypeDocumentAffiche = TypeDocument | "FAC";
+
+export const TYPE_DOCUMENT_LABELS: Record<TypeDocumentAffiche, string> = {
   OP: "Ordre de production",
   BL: "Bon de livraison",
+  FAC: "Facture",
 };
 
 export function estTypeDocument(v: unknown): v is TypeDocument {
@@ -171,10 +176,11 @@ export const RESULTAT_TENTATIVE_LABELS: Record<ResultatTentative, string> = {
 
 // ─────────────────────────── Formats API ───────────────────────────
 // GET /api/commandes/[id]/documents → { documents: DocumentDTO[], tentatives: TentativeDTO[] } (récents d'abord)
+// Les factures y figurent avec type « FAC » (id de la table `factures` : clé d'affichage = type + id).
 
 export interface DocumentDTO {
   id: number;
-  type: TypeDocument;
+  type: TypeDocumentAffiche;
   numero: string;
   version: number;
   actif: boolean;
@@ -182,7 +188,7 @@ export interface DocumentDTO {
   emisPar: string | null;
   annuleLe: string | null;
   motifAnnulation: string | null;
-  donnees: DonneesOP | DonneesBL;
+  donnees: DonneesOP | DonneesBL | DonneesFacture;
 }
 
 export interface TentativeDTO {

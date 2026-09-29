@@ -7,11 +7,12 @@ import { Badge } from "@/components/ui/badge";
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
-import { Eye, FileCheck2, Truck, Wrench } from "lucide-react";
-import { cn, formatDate } from "@/lib/utils";
+import { Eye, FileCheck2, Receipt, Truck, Wrench } from "lucide-react";
+import { cn, formatDA, formatDate } from "@/lib/utils";
 import {
-  TYPE_DOCUMENT_LABELS, type DocumentDTO, type DonneesBL, type DonneesOP, type TypeDocument,
+  TYPE_DOCUMENT_LABELS, type DocumentDTO, type DonneesBL, type DonneesOP, type TypeDocumentAffiche,
 } from "@/lib/documents";
+import { LIBELLE_ARRONDI, type DonneesFacture } from "@/lib/factures";
 import { formatDateHeure } from "./devis-panel";
 
 // GET /api/commandes/[id]/documents → { documents, tentatives } : chargé par la fiche commande.
@@ -21,12 +22,18 @@ export const MODE_RECEPTION_LABELS: Record<string, string> = {
   LIVRAISON: "Livraison par livreur",
 };
 
-const ICONES: Record<TypeDocument, React.ReactNode> = {
-  OP: <Wrench className="h-4 w-4" />,
-  BL: <Truck className="h-4 w-4" />,
-};
+/** Types affichés, dans l'ordre de la procédure (FAC : factures, lot 5). */
+const GROUPES: { type: TypeDocumentAffiche; titre: string; icone: React.ReactNode }[] = [
+  { type: "OP", titre: "Ordres de production", icone: <Wrench className="h-4 w-4" /> },
+  { type: "BL", titre: "Bons de livraison", icone: <Truck className="h-4 w-4" /> },
+  { type: "FAC", titre: "Factures", icone: <Receipt className="h-4 w-4" /> },
+];
 
-/** Documents figés de la commande : ordres de production et bons de livraison (lecture seule). */
+/** Une facture est féminine, un OP / BL masculin. */
+const estFacture = (doc: DocumentDTO) => doc.type === "FAC";
+const libelleAnnule = (doc: DocumentDTO) => (estFacture(doc) ? "Annulée" : "Annulé");
+
+/** Documents figés de la commande : ordres de production, bons de livraison et factures (lecture seule). */
 export function DocumentsPanel({
   documents,
   erreur,
@@ -45,8 +52,8 @@ export function DocumentsPanel({
           Documents
         </CardTitle>
         <CardDescription>
-          Ordre de production émis au lancement de la production, bon de livraison à l&apos;étape 8. Un document
-          réémis remplace le précédent, qui reste consultable.
+          Ordre de production émis au lancement de la production, bon de livraison à l&apos;étape 8, facture à
+          l&apos;étape 11 (commandes avec facture). Un document réémis remplace le précédent, qui reste consultable.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -57,18 +64,18 @@ export function DocumentsPanel({
         ) : documents.length === 0 ? (
           <p className="py-4 text-center text-sm text-muted-foreground">Aucun document émis pour cette commande.</p>
         ) : (
-          (["OP", "BL"] as TypeDocument[]).map((type) => {
+          GROUPES.map(({ type, titre, icone }) => {
             const liste = documents.filter((d) => d.type === type);
             if (liste.length === 0) return null;
             return (
               <div key={type}>
                 <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                  {ICONES[type]}
-                  {type === "OP" ? "Ordres de production" : "Bons de livraison"}
+                  {icone}
+                  {titre}
                 </p>
                 <div className="space-y-2">
                   {liste.map((d) => (
-                    <LigneDocument key={d.id} doc={d} onVoir={() => setOuvert(d)} />
+                    <LigneDocument key={`${d.type}-${d.id}`} doc={d} onVoir={() => setOuvert(d)} />
                   ))}
                 </div>
               </div>
@@ -93,10 +100,14 @@ function LigneDocument({ doc, onVoir }: { doc: DocumentDTO; onVoir: () => void }
       <span className={cn("font-mono font-medium", !doc.actif && "text-muted-foreground line-through")}>
         {doc.numero}
       </span>
-      {doc.version > 1 && <Badge variant="neutral">Version {doc.version}</Badge>}
-      {doc.actif ? <Badge variant="success">Actif</Badge> : <Badge variant="neutral">Annulé</Badge>}
+      {doc.version > 1 && !estFacture(doc) && <Badge variant="neutral">Version {doc.version}</Badge>}
+      {doc.actif ? (
+        <Badge variant="success">{estFacture(doc) ? "Active" : "Actif"}</Badge>
+      ) : (
+        <Badge variant={estFacture(doc) ? "danger" : "neutral"}>{libelleAnnule(doc)}</Badge>
+      )}
       <span className="text-xs text-muted-foreground">
-        Émis le {formatDateHeure(doc.emisLe)}
+        {estFacture(doc) ? "Émise" : "Émis"} le {formatDateHeure(doc.emisLe)}
         {doc.emisPar ? ` par ${doc.emisPar}` : ""}
       </span>
       <Button variant="outline" size="sm" className="ml-auto h-8" onClick={onVoir}>
@@ -105,7 +116,7 @@ function LigneDocument({ doc, onVoir }: { doc: DocumentDTO; onVoir: () => void }
       </Button>
       {!doc.actif && (
         <p className="w-full text-xs text-muted-foreground">
-          Annulé le {formatDateHeure(doc.annuleLe)}
+          {libelleAnnule(doc)} le {formatDateHeure(doc.annuleLe)}
           {doc.motifAnnulation ? ` — ${doc.motifAnnulation}` : ""}
         </p>
       )}
@@ -124,7 +135,11 @@ function VueDocument({ doc, onClose }: { doc: DocumentDTO | null; onClose: () =>
           <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
             {TYPE_DOCUMENT_LABELS[doc.type] ?? doc.type}
             <span className="font-mono text-base">{doc.numero}</span>
-            {doc.actif ? <Badge variant="success">Actif</Badge> : <Badge variant="neutral">Annulé</Badge>}
+            {doc.actif ? (
+              <Badge variant="success">{estFacture(doc) ? "Active" : "Actif"}</Badge>
+            ) : (
+              <Badge variant={estFacture(doc) ? "danger" : "neutral"}>{libelleAnnule(doc)}</Badge>
+            )}
           </DialogTitle>
           <DialogDescription>
             Document figé à l&apos;émission le {formatDateHeure(doc.emisLe)}
@@ -132,14 +147,26 @@ function VueDocument({ doc, onClose }: { doc: DocumentDTO | null; onClose: () =>
           </DialogDescription>
         </DialogHeader>
 
-        {!doc.actif && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
-            <span className="font-semibold">Document annulé le {formatDateHeure(doc.annuleLe)}</span>
-            {doc.motifAnnulation ? ` — ${doc.motifAnnulation}` : ""}. Il a été remplacé par une version plus récente.
-          </div>
-        )}
+        {!doc.actif &&
+          (estFacture(doc) ? (
+            <div className="rounded-md border-2 border-destructive/60 bg-destructive/5 p-3 text-sm text-destructive">
+              <p className="text-base font-bold uppercase tracking-wide">Facture annulée</p>
+              <p>
+                Le {formatDateHeure(doc.annuleLe)}
+                {doc.motifAnnulation ? ` — motif : ${doc.motifAnnulation}` : ""}.
+              </p>
+              <p className="text-xs">Une facture n&apos;est jamais supprimée : elle reste consultable, sans valeur.</p>
+            </div>
+          ) : (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+              <span className="font-semibold">Document annulé le {formatDateHeure(doc.annuleLe)}</span>
+              {doc.motifAnnulation ? ` — ${doc.motifAnnulation}` : ""}. Il a été remplacé par une version plus récente.
+            </div>
+          ))}
 
-        {doc.type === "OP" ? (
+        {estFacture(doc) ? (
+          <FeuilleFacture d={doc.donnees as Partial<DonneesFacture>} numero={doc.numero} annulee={!doc.actif} />
+        ) : doc.type === "OP" ? (
           <FeuilleOP d={doc.donnees as Partial<DonneesOP>} numero={doc.numero} />
         ) : (
           <FeuilleBL d={doc.donnees as Partial<DonneesBL>} numero={doc.numero} />
@@ -287,6 +314,137 @@ function FeuilleBL({ d, numero }: { d: Partial<DonneesBL>; numero: string }) {
         ]}
       />
     </Feuille>
+  );
+}
+
+// ─────────────────────────── Facture (lot 5) ───────────────────────────
+
+function FeuilleFacture({
+  d,
+  numero,
+  annulee,
+}: {
+  d: Partial<DonneesFacture>;
+  numero: string;
+  annulee: boolean;
+}) {
+  const e = d.entreprise;
+  // Prix unitaires HT, coefficient du devis déjà appliqué (lib/factures `lignesFacture`)
+  const lignes = Array.isArray(d.lignes) ? d.lignes : [];
+
+  return (
+    <div className="relative space-y-4 overflow-hidden rounded-md border bg-card p-3 sm:p-5">
+      {annulee && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+        >
+          <span className="-rotate-12 select-none rounded border-4 border-destructive/40 px-4 py-1 text-4xl font-black uppercase tracking-widest text-destructive/30 sm:text-6xl">
+            Annulée
+          </span>
+        </div>
+      )}
+
+      {/* En-tête entreprise + titre */}
+      <div className="flex flex-col gap-3 border-b-2 border-foreground/80 pb-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 text-sm">
+          <p className="text-base font-bold">{e?.raisonSociale || "Chip7 Systems"}</p>
+          {e?.adresse && <p className="whitespace-pre-line text-muted-foreground">{e.adresse}</p>}
+          <p className="text-muted-foreground">
+            {[e?.telephone && `Tél. ${e.telephone}`, e?.email].filter(Boolean).join(" · ")}
+          </p>
+          {e?.identifiantFiscal && (
+            <p className="text-xs text-muted-foreground">Identifiant fiscal : {e.identifiantFiscal}</p>
+          )}
+          {d.devise && d.devise !== "DA" && <p className="text-xs text-muted-foreground">Devise : {d.devise}</p>}
+        </div>
+        <div className="shrink-0 sm:text-right">
+          <p className="text-lg font-bold uppercase tracking-wide">Facture</p>
+          <p className="font-mono text-sm">N° {d.numero ?? numero}</p>
+          <p className="text-sm text-muted-foreground">Date : {formatDate(d.dateEmission)}</p>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Section titre="Client">
+          <Ligne label="Nom / raison sociale" valeur={val(d.client?.nom)} large />
+          <Ligne label="Adresse" valeur={val(d.client?.adresse)} large />
+          <Ligne label="Téléphone" valeur={val(d.client?.telephone)} />
+          {d.client?.email && <Ligne label="E-mail" valeur={d.client.email} />}
+        </Section>
+        <Section titre="Références">
+          <Ligne label="N° commande" valeur={val(d.codeCommande)} mono />
+          <Ligne label="N° devis" valeur={val(d.numeroDevis)} mono />
+          <Ligne label="N° bon de livraison" valeur={val(d.numeroBL)} mono />
+          <Ligne label="Émise par" valeur={val(d.emisPar)} />
+        </Section>
+      </div>
+
+      <section>
+        <h3 className="mb-2 rounded bg-muted px-2 py-1 text-xs font-semibold uppercase tracking-wide">
+          {d.designation ? `Forme de découpe — ${d.designation}` : "Désignation"}
+        </h3>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[480px] text-sm">
+            <thead>
+              <tr className="border-b text-left text-xs text-muted-foreground">
+                <th className="py-1.5 pr-2 font-medium">Désignation</th>
+                <th className="py-1.5 px-2 text-right font-medium">Quantité</th>
+                <th className="py-1.5 px-2 text-right font-medium">Prix unitaire</th>
+                <th className="py-1.5 pl-2 text-right font-medium">Montant</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lignes.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="py-3 text-center text-muted-foreground">
+                    Aucune ligne
+                  </td>
+                </tr>
+              ) : (
+                lignes.map((l, i) => (
+                  <tr
+                    key={i}
+                    className={cn("border-b last:border-0", l.designation === LIBELLE_ARRONDI && "text-muted-foreground")}
+                  >
+                    <td className="py-1.5 pr-2">{l.designation}</td>
+                    <td className="py-1.5 px-2 text-right font-mono text-xs">{l.quantite}</td>
+                    <td className="py-1.5 px-2 text-right font-mono text-xs">{formatDA(l.prixUnitaire)}</td>
+                    <td className="py-1.5 pl-2 text-right font-mono text-xs">{formatDA(l.totalLigne)}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div className="flex justify-end">
+        <dl className="w-full max-w-xs space-y-1 text-sm">
+          <Total label="Total HT" valeur={formatDA(d.montantHt)} />
+          <Total label={`TVA (${d.tauxTva ?? 0} %)`} valeur={formatDA(d.montantTva)} />
+          <Total label="Total TTC" valeur={formatDA(d.montantTtc)} fort />
+        </dl>
+      </div>
+
+      {d.conditionsPaiement && (
+        <section>
+          <h3 className="mb-2 rounded bg-muted px-2 py-1 text-xs font-semibold uppercase tracking-wide">
+            Conditions de paiement
+          </h3>
+          <p className="whitespace-pre-line px-1 text-sm">{d.conditionsPaiement}</p>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function Total({ label, valeur, fort }: { label: string; valeur: string; fort?: boolean }) {
+  return (
+    <div className={cn("flex items-center justify-between gap-3", fort && "border-t-2 border-foreground/80 pt-1.5 text-base font-bold")}>
+      <dt className={fort ? "" : "text-muted-foreground"}>{label}</dt>
+      <dd className="font-mono">{valeur}</dd>
+    </div>
   );
 }
 

@@ -9,6 +9,7 @@ import {
   versTentativeDTO,
   type SourceDocument,
 } from "./documents";
+import { factureVersDocument } from "./factures";
 import type { ActionDef, Contexte, DemandeDocument, Saisie } from "./workflow";
 
 // Documents figés (OP, BL) et tentatives de livraison côté serveur :
@@ -26,8 +27,9 @@ async function sourceDocument(tx: Prisma.TransactionClient, commandeId: number) 
         take: 1,
         select: { nomOriginal: true },
       },
+      // Version acceptée en vigueur (un avenant en cours n'est pas encore accepté)
       devis: {
-        where: { statut: { not: DEVIS.REMPLACE } },
+        where: { statut: DEVIS.ACCEPTE },
         orderBy: { version: "desc" },
         take: 1,
         select: { statut: true, numeroDevis: true },
@@ -172,11 +174,20 @@ export async function appliquerTentative(
   });
 }
 
-/** Réponse de GET /api/commandes/[id]/documents : documents et tentatives, récents d'abord. */
+/**
+ * Réponse de GET /api/commandes/[id]/documents : documents (OP, BL et factures en type « FAC »)
+ * et tentatives, récents d'abord.
+ */
 export async function documentsDeLaCommande(commandeId: number) {
-  const [documents, tentatives] = await Promise.all([
+  const [documents, factures, tentatives] = await Promise.all([
     db.documentCommande.findMany({ where: { commandeId }, orderBy: [{ emisLe: "desc" }, { id: "desc" }] }),
+    db.facture.findMany({ where: { commandeId }, orderBy: [{ dateEmission: "asc" }, { id: "asc" }] }),
     db.tentativeLivraison.findMany({ where: { commandeId }, orderBy: [{ priseEnChargeLe: "desc" }, { id: "desc" }] }),
   ]);
-  return { documents: documents.map(versDocumentDTO), tentatives: tentatives.map(versTentativeDTO) };
+  // Version d'une facture = rang d'émission pour la commande
+  const tous = [
+    ...documents.map(versDocumentDTO),
+    ...factures.map((f, i) => factureVersDocument(f, i + 1)),
+  ].sort((a, b) => b.emisLe.localeCompare(a.emisLe) || b.id - a.id);
+  return { documents: tous, tentatives: tentatives.map(versTentativeDTO) };
 }

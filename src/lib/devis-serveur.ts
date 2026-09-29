@@ -1,9 +1,15 @@
 import type { Devis, DevisLigne, Prisma } from "@prisma/client";
 import { db } from "./db";
-import { DEVIS, devisModifiable, echeances, numeroDevis } from "./devis";
+import { DEVIS, devisModifiable, echeances, estDevisCourant, numeroDevis } from "./devis";
 import { getParametres } from "./parametres";
 
-// Devis côté serveur : lecture au format API (DevisDTO) et nouvelle version après négociation.
+// Devis côté serveur : lecture au format API (DevisDTO), nouvelle version (négociation, avenant).
+
+/** Filtre Prisma du devis courant (cf. estDevisCourant) : à trier par version décroissante. */
+export const whereDevisCourant = {
+  statut: { not: DEVIS.REMPLACE },
+  NOT: { avenant: true, statut: DEVIS.REFUSE },
+} satisfies Prisma.DevisWhereInput;
 
 type DevisAvecLignes = Devis & { lignes: DevisLigne[] };
 
@@ -43,7 +49,7 @@ export async function devisDeLaCommande(commandeId: number) {
     }),
     getParametres(),
   ]);
-  const courant = versions.find((v) => v.statut !== DEVIS.REMPLACE) ?? null;
+  const courant = versions.find(estDevisCourant) ?? null;
 
   return {
     courant: courant ? versDevisDTO(courant) : null,
@@ -65,10 +71,16 @@ export async function devisDeLaCommande(commandeId: number) {
 }
 
 /**
- * Négociation : copie du devis (lignes et paramètres) en version suivante, au statut Brouillon.
- * Le devis d'origine doit déjà être passé « Remplacé » dans la même transaction.
+ * Copie du devis (lignes et paramètres) en version suivante, au statut Brouillon.
+ * Négociation : le devis d'origine doit déjà être passé « Remplacé » dans la même transaction.
+ * Avenant (`avenant`) : la version acceptée reste en vigueur jusqu'à la validation de l'avenant.
  */
-export async function creerNouvelleVersion(tx: Prisma.TransactionClient, devisId: number, codeCommande: string) {
+export async function creerNouvelleVersion(
+  tx: Prisma.TransactionClient,
+  devisId: number,
+  codeCommande: string,
+  avenant?: { motif: string }
+) {
   const source = await tx.devis.findUniqueOrThrow({ where: { id: devisId }, include: { lignes: true } });
   const derniere = await tx.devis.aggregate({ where: { commandeId: source.commandeId }, _max: { version: true } });
   const version = (derniere._max.version ?? source.version) + 1;
@@ -98,6 +110,7 @@ export async function creerNouvelleVersion(tx: Prisma.TransactionClient, devisId
       acomptePct: source.acomptePct,
       conditionsPaiement: source.conditionsPaiement,
       notes: source.notes,
+      ...(avenant && { avenant: true, motifAvenant: avenant.motif }),
       lignes: {
         create: source.lignes.map((l) => ({
           articleId: l.articleId,

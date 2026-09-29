@@ -133,6 +133,7 @@ model Commande {
   affectations         VersementAffectation[]
   documents            DocumentCommande[]   // OP et BL figés (versions)
   tentativesLivraison  TentativeLivraison[]
+  factures             Facture[]            // jamais supprimées : annulées puis réémises
 
   @@index([dateCommande], map: "idx_commandes_date")
   @@index([statut], map: "idx_commandes_statut")
@@ -178,6 +179,9 @@ model Devis {
   surfaceM2            Float?            @map("surface_m2")
   coefficient          Float             @default(1) // pré-rempli depuis client.coefficientMarge
   dateRefus            DateTime?         @map("date_refus")
+  // Avenant (§6.3) : nouvelle version après confirmation, qui remplace la version acceptée une fois validée
+  avenant              Boolean           @default(false)
+  motifAvenant         String?           @map("motif_avenant")
   createdAt            DateTime          @default(now()) @map("created_at")
   // Champs historiques (anciens devis sans commande) : plus écrits
   datePaiement         DateTime?         @map("date_paiement")
@@ -191,6 +195,7 @@ model Devis {
   client               Client?           @relation(fields: [clientId], references: [id])
   lignes               DevisLigne[]
   mouvements           ArticleMouvement[]
+  factures             Facture[]
 
   @@unique([commandeId, version])
   @@map("devis")
@@ -267,6 +272,7 @@ model Versement {
   annuleMotif    String?   @map("annule_motif")
   annulePar      String?   @map("annule_par")
   annuleLe       DateTime? @map("annule_le")
+  numeroRecu     String?   @unique @map("numero_recu") // REC 00031/26 (versement, remboursement) ; null : avoir ou versement antérieur
   createdAt      DateTime  @default(now()) @map("created_at")
 
   client         Client     @relation(fields: [clientId], references: [id])
@@ -488,6 +494,34 @@ model DocumentCommande {
   @@unique([commandeId, type, version])
   @@index([commandeId])
   @@map("documents_commande")
+}
+
+// ─────────────────────────── Factures ───────────────────────────
+// Commandes « avec facture » : FAC 00012/26 (suite propre sans trou, src/lib/numerotation.ts).
+// Instantané figé à l'émission (src/lib/factures.ts). Jamais supprimée : annulée (gérant, motif) puis réémise.
+
+model Facture {
+  id              Int       @id @default(autoincrement())
+  commandeId      Int       @map("commande_id")
+  numero          String    @unique
+  dateEmission    DateTime  @default(now()) @map("date_emission")
+  emisPar         String?   @map("emis_par")
+  devisId         Int?      @map("devis_id")   // version de devis acceptée facturée
+  blNumero        String?   @map("bl_numero")  // BL actif à l'émission
+  montantHt       Decimal   @map("montant_ht") @db.Decimal(14, 2)
+  tauxTva         Float     @map("taux_tva")
+  montantTva      Decimal   @map("montant_tva") @db.Decimal(14, 2)
+  montantTtc      Decimal   @map("montant_ttc") @db.Decimal(14, 2)
+  donnees         Json      // instantané (DonneesFacture)
+  annuleeLe       DateTime? @map("annulee_le")
+  annuleePar      String?   @map("annulee_par")
+  motifAnnulation String?   @map("motif_annulation")
+
+  commande        Commande  @relation(fields: [commandeId], references: [id])
+  devis           Devis?    @relation(fields: [devisId], references: [id], onDelete: SetNull)
+
+  @@index([commandeId])
+  @@map("factures")
 }
 
 // ─────────────────────────── Tentatives de livraison ───────────────────────────

@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import { recalculerCommandes } from "@/lib/finances";
 import { deleteFile, isConfigured } from "@/lib/storage";
 import { toPlain } from "@/lib/serialize";
+import { DEVIS } from "@/lib/devis";
 
 export const GET = route<{ id: string }>(async ({ id }) => {
   const rows = await db.$queryRaw<Array<Record<string, unknown>>>`
@@ -45,12 +46,25 @@ export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
     );
   }
 
-  // Une fois le devis validé, seul le gérant peut modifier le montant (sinon : avenant)
-  if (
-    data.prixChip7 !== undefined &&
-    existing.devisValideLe &&
-    Number(data.prixChip7 || 0) !== Number(existing.prixChip7)
-  ) {
+  const prixModifie =
+    data.prixChip7 !== undefined && Number(data.prixChip7 || 0) !== Number(existing.prixChip7);
+
+  // Devis accepté : le montant vient du devis, toute modification passe par un avenant (§6.3)
+  if (prixModifie) {
+    const accepte = await db.devis.findFirst({
+      where: { commandeId: id, statut: DEVIS.ACCEPTE },
+      select: { id: true },
+    });
+    if (accepte) {
+      return NextResponse.json(
+        { error: "Le montant vient du devis : établissez un avenant" },
+        { status: 409 }
+      );
+    }
+  }
+
+  // Une fois le devis validé, seul le gérant peut modifier le montant
+  if (prixModifie && existing.devisValideLe) {
     const { roles, estAdmin } = droits;
     if (!estAdmin && !roles.includes("gerant")) {
       return NextResponse.json(
@@ -94,7 +108,7 @@ export const DELETE = route<{ id: string }>(
   async ({ id }) => {
     const existing = await db.commande.findUnique({
       where: { id },
-      include: { fichiers: true, _count: { select: { affectations: true } } },
+      include: { fichiers: true, _count: { select: { affectations: true, factures: true } } },
     });
     if (!existing) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
 
@@ -105,6 +119,14 @@ export const DELETE = route<{ id: string }>(
           error:
             "Cette commande a des versements affectés. Détachez-les d'abord (page de la commande → paiement).",
         },
+        { status: 409 }
+      );
+    }
+
+    // Une facture n'est jamais supprimée (elle s'annule)
+    if (existing._count.factures > 0) {
+      return NextResponse.json(
+        { error: "Cette commande a des factures : elle ne peut pas être supprimée (annulez-la plutôt)." },
         { status: 409 }
       );
     }

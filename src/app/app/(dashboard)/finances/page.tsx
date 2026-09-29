@@ -9,8 +9,34 @@ import Link from "next/link";
 
 export const dynamic = "force-dynamic";
 
+const TYPE_LABELS: Record<string, string> = {
+  versement: "Versement",
+  avoir: "Avoir",
+  remboursement: "Remboursement",
+};
+
+/** Nombre d'encaissements récents affichés (avec leur numéro de reçu). */
+const NB_RECENTS = 25;
+
 export default async function FinancesPage() {
-  const lignes = await creances();
+  const [lignes, recents] = await Promise.all([
+    creances(),
+    db.versement.findMany({
+      orderBy: [{ dateVersement: "desc" }, { id: "desc" }],
+      take: NB_RECENTS,
+      select: {
+        id: true,
+        numeroRecu: true,
+        type: true,
+        dateVersement: true,
+        montant: true,
+        mode: true,
+        reference: true,
+        annule: true,
+        client: { select: { nom: true } },
+      },
+    }),
+  ]);
   const totaux = {
     facture: lignes.reduce((s, l) => s + l.facture, 0),
     verse: lignes.reduce((s, l) => s + l.verse, 0),
@@ -132,6 +158,64 @@ export default async function FinancesPage() {
                 </TableRow>
               </tfoot>
             )}
+          </Table>
+        </CardContent>
+      </Card>
+
+      {/* Derniers encaissements (lot 5 : numéro de reçu) */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Derniers encaissements</CardTitle>
+          <CardDescription>
+            Les {NB_RECENTS} derniers versements, avoirs et remboursements — chaque versement ou remboursement reçoit un
+            numéro de reçu à l&apos;enregistrement.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>N° reçu</TableHead>
+                <TableHead>Date</TableHead>
+                <TableHead>Client</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Mode</TableHead>
+                <TableHead className="text-right">Montant</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {recents.map((v) => (
+                <TableRow key={v.id} className={v.annule ? "text-muted-foreground" : undefined}>
+                  <TableCell className="whitespace-nowrap font-mono text-xs">
+                    <span className={v.annule ? "line-through" : undefined}>{v.numeroRecu || "—"}</span>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-xs">{formatDate(v.dateVersement)}</TableCell>
+                  <TableCell className="font-medium">{v.client?.nom || "—"}</TableCell>
+                  <TableCell className="text-xs">
+                    <span className="inline-flex flex-wrap items-center gap-1">
+                      {TYPE_LABELS[v.type] ?? v.type}
+                      {v.annule && <Badge variant="danger">Annulé</Badge>}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {v.mode || "—"}
+                    {v.reference && <span className="block text-[11px] text-muted-foreground">{v.reference}</span>}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right font-mono text-xs">
+                    <span className={v.annule ? "line-through" : v.type === "versement" ? "text-green-600" : undefined}>
+                      {formatDA(Number(v.montant))}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {recents.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
+                    Aucun encaissement enregistré.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
           </Table>
         </CardContent>
       </Card>

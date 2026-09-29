@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Loader2, MoreHorizontal, Pencil, Plus, Receipt, Search, Trash2, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
 import { useToast } from "@/components/ui/toast";
 import { formatDA } from "@/lib/utils";
 import { ClientFormDialog } from "./client-form-dialog";
+import { VersementsClientDialog } from "./versements-dialog";
 
 export type ClientRow = {
   id: number;
@@ -52,6 +53,7 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
   const [deleting, setDeleting] = useState<ClientRow | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletePending, setDeletePending] = useState(false);
+  const [versementsDe, setVersementsDe] = useState<ClientRow | null>(null);
 
   const filtered = useMemo(() => {
     const q = normalize(query);
@@ -194,6 +196,9 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
                         <DropdownMenuItem onSelect={() => openEdit(c)}>
                           <Pencil className="h-4 w-4" /> Modifier
                         </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setVersementsDe(c)}>
+                          <Receipt className="h-4 w-4" /> Versements et reçus
+                        </DropdownMenuItem>
                         {isAdmin && (
                           <>
                             <DropdownMenuSeparator />
@@ -214,6 +219,8 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
           </Table>
         </CardContent>
       </Card>
+
+      <VersementsClientDialog client={versementsDe} onClose={() => setVersementsDe(null)} />
 
       <ClientFormDialog
         open={formOpen}

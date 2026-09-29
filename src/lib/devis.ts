@@ -21,6 +21,19 @@ export function devisModifiable(statut: string | null | undefined): boolean {
   return statut === DEVIS.BROUILLON;
 }
 
+/**
+ * Devis courant d'une commande = plus grande version qui n'est ni « Remplacé » ni un avenant abandonné
+ * (avenant « Refusé » : la version acceptée reste en vigueur).
+ */
+export function estDevisCourant(v: { statut: string; avenant?: boolean | null }): boolean {
+  return v.statut !== DEVIS.REMPLACE && !(v.avenant && v.statut === DEVIS.REFUSE);
+}
+
+/** Avenant en cours : brouillon d'avenant (établi après confirmation, pas encore validé ni abandonné). */
+export function estAvenantEnCours(v: { statut: string; avenant?: boolean | null } | null | undefined): boolean {
+  return !!v?.avenant && v.statut === DEVIS.BROUILLON;
+}
+
 // ─────────────────────────── Calcul ───────────────────────────
 
 /** Arrondi à 2 décimales (toPrecision corrige 1.005 × 100 = 100.49999…). */

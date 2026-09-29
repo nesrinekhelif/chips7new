@@ -7,6 +7,7 @@
 import { DEVIS } from "./devis";
 import type { TypeDocument } from "./documents";
 import type { TypeFichier } from "./fichiers";
+import { rapprochement } from "./finance-statut";
 
 // ─────────────────────────── Rôles ───────────────────────────
 
@@ -126,6 +127,13 @@ export interface Dossier {
   devisMontant: number;
   devisNbLignes: number;
   devisDelaiProductionJ?: number | null;
+  /** Le devis courant est un avenant (version établie après confirmation). */
+  devisAvenant?: boolean;
+  /** Montant de la version acceptée en vigueur (hors avenant en cours) ; null si aucune. */
+  devisAccepteMontant?: number | null;
+  /** Facture active (non annulée) : numéro et montant TTC ; null si aucune. */
+  factureNumero?: string | null;
+  factureMontantTtc?: number | null;
   accuseEnvoyeLe?: DateLike;
   devisValideLe?: DateLike;
   dateDevisEnvoye?: DateLike;
@@ -229,6 +237,13 @@ export interface ActionDef {
   documents?: (d: Dossier, s: Saisie, ctx: Contexte) => DemandeDocument[];
   /** Tentative de livraison : ouverte à la remise au livreur, close (livrée / échec) au retour. */
   tentative?: "ouvrir" | "livree" | "echec";
+  /**
+   * Avenant (§6.3) : `etablir` copie la version acceptée en brouillon d'avenant (motif = saisie `motif`) ;
+   * `valider` : les autres versions acceptées passent « Remplacé » (l'avenant devient la version en vigueur).
+   */
+  avenant?: "etablir" | "valider";
+  /** Facture : `emettre` crée la facture (numéro FAC, instantané) ; `annuler` annule la facture active (motif). */
+  facture?: "emettre" | "annuler";
   /** Commentaire de l'historique. */
   commentaire?: (d: Dossier, s: Saisie) => string;
 }
@@ -237,6 +252,16 @@ const CANAUX = ["Email", "WhatsApp", "Téléphone", "Sur place"].map((c) => ({ v
 const MODES_RECEPTION = [
   { value: "RETRAIT", label: "Retrait par le client" },
   { value: "LIVRAISON", label: "Livraison par un livreur" },
+];
+
+/** Statuts où un avenant peut être établi, validé ou abandonné (après confirmation, avant clôture). */
+const STATUTS_AVENANT: Statut[] = [
+  STATUTS.CONFIRMEE,
+  STATUTS.EN_PRODUCTION,
+  STATUTS.PRETE_LIVRAISON,
+  STATUTS.BL_EMIS,
+  STATUTS.EXPEDIEE,
+  STATUTS.LIVREE,
 ];
 
 const MATIERES_SUPPORT = ["Bois 18 mm", "Bois 15 mm", "Bois 12 mm", "Autre"].map((m) => ({ value: m, label: m }));
@@ -256,6 +281,13 @@ const champsMode: Champ[] = [
 /** Adresse obligatoire quand la forme est livrée. */
 const validerAdresse = (_d: Dossier, s: Saisie) =>
   txt(s, "mode") === "LIVRAISON" && !txt(s, "adresse") ? ["Champ obligatoire : adresse de livraison (mode livraison)"] : [];
+/** Avenant en cours : le devis courant est un brouillon d'avenant. */
+export const avenantEnCours = (d: Dossier) => !!d.devisAvenant && d.devisStatut === DEVIS.BROUILLON;
+/** Le montant du devis accepté correspond au montant dû (sinon : avenant requis). */
+const devisConforme = (d: Dossier) =>
+  d.devisAccepteMontant !== null &&
+  d.devisAccepteMontant !== undefined &&
+  rapprochement({ montantDevis: d.devisAccepteMontant, prix: d.prix, montantFacture: null, encaisse: null }).ok;
 /** Demande de document, avec motif d'annulation si un document de ce type est déjà actif. */
 const siActif = (d: Dossier, type: TypeDocument, motifRemplacement: string): DemandeDocument =>
   d.docActifs?.[type] ? { type, motifRemplacement } : { type };
@@ -270,6 +302,15 @@ function conditionsCloture(d: Dossier): Condition[] {
     },
     { label: "Solde financier encaissé (reste à payer = 0)", ok: d.reste <= 0.004 },
   ];
+  if (estImport(d)) return conds;
+  if (d.avecFacture) conds.push({ label: "Facture émise", ok: !!d.factureNumero });
+  const r = rapprochement({
+    montantDevis: d.devisAccepteMontant ?? null,
+    prix: d.prix,
+    montantFacture: d.avecFacture ? (d.factureMontantTtc ?? null) : null,
+    encaisse: d.prix - d.reste,
+  });
+  conds.push({ label: "Rapprochement devis / facture / encaissé sans écart", ok: r.ok });
   return conds;
 }
 
@@ -725,11 +766,97 @@ export const ACTIONS: ActionDef[] = [
     effets: () => ({ dateExpedition: null, creneauLivraison: null }),
     commentaire: (_d, s) => `Échec de livraison : ${txt(s, "motif")}`,
   },
-  // ── Étape 11 — clôture ──
+  // ── Avenant (§6.3) — écart de montant après confirmation ──
+  {
+    id: "etablir_avenant",
+    label: "Établir un avenant",
+    description:
+      "Le montant change après confirmation : nouvelle version du devis (copie de la version acceptée) à modifier puis valider.",
+    etape: 0,
+    de: STATUTS_AVENANT,
+    roles: ["gerant"],
+    variante: "outline",
+    visible: (d) => !d.factureNumero && !avenantEnCours(d),
+    champs: [motif],
+    conditions: (d) => [{ label: "Devis accepté en vigueur", ok: d.devisStatut === DEVIS.ACCEPTE }],
+    avenant: "etablir",
+    commentaire: (_d, s) => `Avenant établi : ${txt(s, "motif")}`,
+  },
+  {
+    id: "valider_avenant",
+    label: "Valider l'avenant",
+    description: "L'avenant remplace la version acceptée : le montant dû de la commande devient celui de l'avenant.",
+    etape: 0,
+    de: STATUTS_AVENANT,
+    roles: ["gerant"],
+    visible: (d) => avenantEnCours(d) && d.devisNbLignes > 0,
+    champs: [{ cle: "communique", label: "Avenant communiqué au client", type: "checkbox", requis: true }],
+    conditions: (d) => [
+      { label: "Montant de l'avenant supérieur à 0", ok: d.devisMontant > 0 },
+      { label: "Aucune facture active (annulez-la d'abord)", ok: !d.factureNumero },
+    ],
+    effets: (d) => ({ prixChip7: d.devisMontant }),
+    effetsDevis: (_d, _s, ctx) => ({
+      statut: DEVIS.ACCEPTE,
+      dateValidationGerant: ctx.maintenant,
+      validePar: ctx.par,
+      dateReceptionClient: ctx.maintenant,
+    }),
+    avenant: "valider",
+    commentaire: (d) =>
+      `Avenant validé et communiqué au client : ${d.devisAccepteMontant ?? d.prix} DA → ${d.devisMontant} DA`,
+  },
+  {
+    id: "abandonner_avenant",
+    label: "Abandonner l'avenant",
+    description: "L'avenant en cours est abandonné : la version acceptée reste en vigueur.",
+    etape: 0,
+    de: STATUTS_AVENANT,
+    roles: ["gerant"],
+    variante: "outline",
+    visible: avenantEnCours,
+    champs: [motif],
+    effetsDevis: (_d, s, ctx) => ({
+      statut: DEVIS.REFUSE,
+      dateRefus: ctx.maintenant,
+      motifAjustement: `Avenant abandonné : ${txt(s, "motif")}`,
+    }),
+    commentaire: (_d, s) => `Avenant abandonné : ${txt(s, "motif")}`,
+  },
+  // ── Étape 11 — facturation et clôture ──
+  {
+    id: "emettre_facture",
+    label: "Émettre la facture",
+    description: "Facture établie depuis le devis accepté, après le bon de livraison (commande avec facture).",
+    etape: 11,
+    de: [STATUTS.BL_EMIS, STATUTS.EXPEDIEE, STATUTS.LIVREE],
+    roles: ["finance", "gerant"],
+    visible: (d) => d.avecFacture && !d.factureNumero,
+    conditions: (d) => [
+      { label: "Bon de livraison émis (BL actif)", ok: !!d.docActifs?.BL },
+      { label: "Montant du devis accepté = montant de la commande (sinon avenant requis)", ok: devisConforme(d) },
+      { label: "Aucun avenant en cours", ok: !avenantEnCours(d) },
+    ],
+    facture: "emettre",
+    commentaire: (d) => `Facture émise : ${d.prix} DA TTC`,
+  },
+  {
+    id: "annuler_facture",
+    label: "Annuler la facture",
+    description: "La facture active est annulée (elle reste consultable) ; une nouvelle facture pourra être émise.",
+    etape: 11,
+    de: STATUTS_COMMANDE.filter((s) => s !== STATUTS.CLOTUREE),
+    roles: ["gerant"],
+    variante: "destructive",
+    visible: (d) => !!d.factureNumero,
+    champs: [motif],
+    facture: "annuler",
+    commentaire: (d, s) => `Facture ${d.factureNumero ?? ""} annulée : ${txt(s, "motif")}`,
+  },
   {
     id: "cloturer",
     label: "Clôturer la commande",
-    description: "BL signé + tracé archivé + solde encaissé.",
+    description: "BL signé + tracé archivé + solde encaissé (+ facture émise et rapprochement sans écart).",
     etape: 11,
     de: [STATUTS.LIVREE],
     vers: STATUTS.CLOTUREE,
@@ -756,6 +883,8 @@ export const ACTIONS: ActionDef[] = [
     roles: ["gerant"],
     variante: "destructive",
     champs: [motif],
+    // Une facture active ne reste pas sur une commande annulée
+    conditions: (d) => (d.factureNumero ? [{ label: "Facture annulée au préalable", ok: false }] : []),
     effets: (_d, s, ctx) => ({ dateAnnulation: ctx.maintenant, motifAnnulation: txt(s, "motif") }),
     // Un devis pas encore accepté par le client ne doit plus apparaître comme à envoyer ou en attente
     effetsDevis: (d, _s, ctx) =>

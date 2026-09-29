@@ -134,6 +134,8 @@ export interface VersementRow {
   annuleMotif?: string | null;
   annulePar?: string | null;
   annuleLe?: string | null;
+  /** Numéro de reçu (REC 00031/26) ; null pour un avoir ou un versement antérieur au lot 5. */
+  numeroRecu?: string | null;
   affecte: number;
 }
 
