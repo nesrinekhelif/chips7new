@@ -135,11 +135,16 @@ export function FinancePanel({
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Kpi label="Montant dû" valeur={formatDA(du)} />
               <Kpi label="Versé" valeur={formatDA(verse)} className="text-green-600" />
-              <Kpi
-                label={reste < 0 ? "Trop-perçu" : "Reste à payer"}
-                valeur={formatDA(Math.abs(reste))}
-                className={reste > 0 ? "text-destructive" : reste < 0 ? "text-blue-600" : "text-muted-foreground"}
-              />
+              {du <= 0 && verse > 0 ? (
+                // Versement reçu avant le devis : ce n'est pas un trop-perçu, le montant dû n'est pas encore fixé
+                <Kpi label="Reste à payer" valeur="Après validation du devis" className="text-muted-foreground" />
+              ) : (
+                <Kpi
+                  label={reste < 0 ? "Trop-perçu" : "Reste à payer"}
+                  valeur={formatDA(Math.abs(reste))}
+                  className={reste > 0 ? "text-destructive" : reste < 0 ? "text-blue-600" : "text-muted-foreground"}
+                />
+              )}
               <Kpi
                 label={`Acompte${data.acomptePct > 0 ? ` (${data.acomptePct} %)` : ""} attendu / encaissé`}
                 valeur={

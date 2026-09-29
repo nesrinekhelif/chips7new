@@ -2,6 +2,7 @@
 // Pur : partagé par le formulaire « Nouvelle commande » (alerte) et l'API POST /api/commandes (400).
 
 export const CHAMPS_OBLIGATOIRES = [
+  { cle: "clientId", label: "Client (pour le versement)" },
   { cle: "nomFichier", label: "Nom du fichier" },
   { cle: "dateCommande", label: "Date" },
   { cle: "canalReception", label: "Canal de réception" },
@@ -9,13 +10,21 @@ export const CHAMPS_OBLIGATOIRES = [
   { cle: "typeMachine", label: "Type machine" },
   { cle: "largeurContourMm", label: "Marge contour" },
   { cle: "effetMiroir", label: "Effet miroir" },
+  { cle: "versement", label: "Versement" },
+  { cle: "verse", label: "Montant versé" },
 ] as const;
 
 export type CleObligatoire = (typeof CHAMPS_OBLIGATOIRES)[number]["cle"];
 
-const texte = (v: unknown) => String(v ?? "").trim() !== "";
+type Donnees = Record<string, unknown>;
 
-const REGLES: Record<CleObligatoire, (v: unknown) => boolean> = {
+const texte = (v: unknown) => String(v ?? "").trim() !== "";
+const avecVersement = (d: Donnees) => d.versement === true;
+
+/** Règle de chaque champ : `true` si la valeur est acceptable (reçoit aussi le reste de la saisie). */
+const REGLES: Record<CleObligatoire, (v: unknown, d: Donnees) => boolean> = {
+  // Un versement appartient toujours à un client ; sans versement, le client reste facultatif
+  clientId: (v, d) => !avecVersement(d) || (Number.isInteger(Number(v)) && Number(v) > 0),
   nomFichier: texte,
   dateCommande: (v) => texte(v) && !isNaN(new Date(String(v)).getTime()),
   canalReception: texte,
@@ -25,11 +34,14 @@ const REGLES: Record<CleObligatoire, (v: unknown) => boolean> = {
   largeurContourMm: (v) => texte(v) && Number.isInteger(Number(v)) && Number(v) >= 0,
   // Oui ou Non doit être choisi explicitement
   effetMiroir: (v) => typeof v === "boolean",
+  versement: (v) => typeof v === "boolean",
+  // Montant exigé seulement si le client a versé
+  verse: (v, d) => !avecVersement(d) || (texte(v) && Number.isFinite(Number(v)) && Number(v) > 0),
 };
 
 /** Champs obligatoires absents ou invalides, dans l'ordre du formulaire. */
-export function champsManquants(donnees: Record<string, unknown>): CleObligatoire[] {
-  return CHAMPS_OBLIGATOIRES.filter(({ cle }) => !REGLES[cle](donnees[cle])).map(({ cle }) => cle);
+export function champsManquants(donnees: Donnees): CleObligatoire[] {
+  return CHAMPS_OBLIGATOIRES.filter(({ cle }) => !REGLES[cle](donnees[cle], donnees)).map(({ cle }) => cle);
 }
 
 export function labelChamp(cle: CleObligatoire): string {

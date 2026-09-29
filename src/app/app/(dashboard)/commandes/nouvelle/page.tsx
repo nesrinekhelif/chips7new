@@ -23,7 +23,9 @@ import {
   AlertCircle,
   UserPlus,
 } from "lucide-react";
-import { cn, formatBytes } from "@/lib/utils";
+import { cn, formatBytes, formatDA } from "@/lib/utils";
+import { MODES } from "@/lib/modes";
+import { normalizeMode } from "@/lib/validations/client";
 import { CAS_B } from "@/lib/workflow";
 import { champsManquants, labelChamp, type CleObligatoire } from "@/lib/commande-obligatoires";
 import { useToast } from "@/components/ui/toast";
@@ -47,6 +49,7 @@ const selectClass =
 
 /** Champ du formulaire à mettre au premier plan pour chaque donnée obligatoire. */
 const ID_CHAMP: Record<CleObligatoire, string> = {
+  clientId: "client",
   nomFichier: "nomFichier",
   dateCommande: "date",
   canalReception: "canal",
@@ -54,6 +57,8 @@ const ID_CHAMP: Record<CleObligatoire, string> = {
   typeMachine: "typeMachine",
   largeurContourMm: "margeContour",
   effetMiroir: "effetMiroir",
+  versement: "versement",
+  verse: "verse",
 };
 
 function Obligatoire({ visible }: { visible: boolean }) {
@@ -96,6 +101,9 @@ export default function NouvelleCommandePage() {
     largeurMm: "",
     effetMiroir: null, // true / false : choix Oui / Non obligatoire
     largeurContourMm: "",
+    versement: null, // true / false : choix Oui / Non obligatoire
+    verse: "",
+    modeVersement: "Espèces",
     fichierRecu: false,
   });
 
@@ -124,10 +132,13 @@ export default function NouvelleCommandePage() {
     update("avecFacture", !/^esp/i.test(client.modePaiement || ""));
     // Machine et contour habituels du client, sans écraser un choix déjà fait
     const contour = /^\d+$/.test((client.contour ?? "").trim()) ? String(Number(client.contour)) : "";
+    // Mode de paiement habituel du client, proposé pour un versement
+    const mode = String(normalizeMode(client.modePaiement ?? ""));
     setForm((f: any) => ({
       ...f,
       typeMachine: f.typeMachine || client.typeMachine || "",
       largeurContourMm: f.largeurContourMm || contour,
+      modeVersement: (MODES as readonly string[]).includes(mode) ? mode : f.modeVersement,
     }));
   }
 
@@ -199,8 +210,8 @@ export default function NouvelleCommandePage() {
       return;
     }
     setSaving(true);
-    // Pas de prix ni de versement à la réception : le montant vient du devis validé par le gérant,
-    // l'acompte s'enregistre à la confirmation. « Avec facture » suit le mode de paiement du client.
+    // Pas de prix à la réception : le montant vient du devis validé par le gérant. Un versement reçu
+    // avec la commande est rattaché à celle-ci (« Acompte encaissé »). « Avec facture » suit le client.
     const res = await fetch("/api/commandes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -238,6 +249,9 @@ export default function NouvelleCommandePage() {
       }
     }
 
+    if (result.avertissement) {
+      toast({ title: `Commande ${result.numero} créée`, description: result.avertissement, variant: "error" });
+    }
     if (echecs > 0) {
       toast({
         title: `Commande ${result.numero} créée`,
@@ -247,9 +261,15 @@ export default function NouvelleCommandePage() {
     } else {
       toast({
         title: "Commande créée",
-        description: fichiers.length
-          ? `${result.numero} — ${fichiers.length} fichier(s) déposé(s)`
-          : result.numero,
+        description: [
+          result.numero,
+          fichiers.length ? `${fichiers.length} fichier(s) déposé(s)` : "",
+          result.verse > 0
+            ? `versement de ${formatDA(result.verse)} enregistré${result.numeroRecu ? ` (reçu ${result.numeroRecu})` : ""}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" — "),
         variant: "success",
       });
     }
@@ -307,13 +327,18 @@ export default function NouvelleCommandePage() {
                       Nouveau client
                     </Button>
                   </div>
-                  <ClientPicker
-                    id="client"
-                    clients={clients}
-                    value={form.clientId}
-                    onChange={choisirClient}
-                    onCreer={(nom) => setNouveauClient(nom)}
-                  />
+                  <div className={cn("rounded-md", invalide("clientId") && "ring-1 ring-destructive")}>
+                    <ClientPicker
+                      id="client"
+                      clients={clients}
+                      value={form.clientId}
+                      onChange={choisirClient}
+                      onCreer={(nom) => setNouveauClient(nom)}
+                    />
+                  </div>
+                  {invalide("clientId") && (
+                    <p className="text-xs text-destructive">Obligatoire : le versement est rattaché au client</p>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="nomFichier">Nom du fichier *</Label>
@@ -476,6 +501,73 @@ export default function NouvelleCommandePage() {
                 </select>
                 <Obligatoire visible={invalide("effetMiroir")} />
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Versement</CardTitle>
+              <CardDescription>
+                Argent reçu avec la commande. Il est rattaché à celle-ci ; le reste à payer se calcule quand le
+                devis est validé.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-2">
+                <Label htmlFor="versement">Le client a-t-il versé ? *</Label>
+                <select
+                  id="versement"
+                  value={form.versement === true ? "oui" : form.versement === false ? "non" : ""}
+                  onChange={(e) => update("versement", e.target.value === "" ? null : e.target.value === "oui")}
+                  aria-invalid={invalide("versement") || undefined}
+                  className={cn(selectClass, rouge("versement"))}
+                >
+                  <option value="">— Choisir —</option>
+                  <option value="oui">Oui</option>
+                  <option value="non">Non</option>
+                </select>
+                <Obligatoire visible={invalide("versement")} />
+              </div>
+              {form.versement === true && (
+                <>
+                  <div className="space-y-2">
+                    <Label htmlFor="verse">Montant versé (DA) *</Label>
+                    <Input
+                      id="verse"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      placeholder="ex. 15000"
+                      value={form.verse}
+                      onChange={(e) => update("verse", e.target.value)}
+                      aria-invalid={invalide("verse") || undefined}
+                      className={cn(rouge("verse"))}
+                    />
+                    {invalide("verse") && <p className="text-xs text-destructive">Montant supérieur à 0 obligatoire</p>}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="modeVersement">Mode de paiement</Label>
+                    <select
+                      id="modeVersement"
+                      value={form.modeVersement}
+                      onChange={(e) => update("modeVersement", e.target.value)}
+                      className={selectClass}
+                    >
+                      {MODES.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {!form.clientId && (
+                    <p className="text-xs text-muted-foreground sm:col-span-3">
+                      Choisissez le client en haut du formulaire : le versement lui est rattaché.
+                    </p>
+                  )}
+                </>
+              )}
             </CardContent>
           </Card>
 

@@ -9,6 +9,7 @@ const complet = {
   typeMachine: "onyx",
   largeurContourMm: 3,
   effetMiroir: false,
+  versement: false,
 };
 
 describe("champsManquants", () => {
@@ -25,6 +26,7 @@ describe("champsManquants", () => {
       "typeMachine",
       "largeurContourMm",
       "effetMiroir",
+      "versement",
     ]);
   });
 
@@ -48,6 +50,27 @@ describe("champsManquants", () => {
     for (const v of [null, undefined, "", "non"]) {
       expect(champsManquants({ ...complet, effetMiroir: v })).toEqual(["effetMiroir"]);
     }
+  });
+});
+
+describe("versement à la création", () => {
+  it("exige un choix Oui / Non explicite", () => {
+    for (const v of [null, undefined, "", "oui"]) {
+      expect(champsManquants({ ...complet, versement: v })).toEqual(["versement"]);
+    }
+  });
+
+  it("sans versement, ni client ni montant ne sont exigés", () => {
+    expect(champsManquants({ ...complet, versement: false, clientId: null, verse: "" })).toEqual([]);
+  });
+
+  it("avec versement, exige un montant positif et un client", () => {
+    expect(champsManquants({ ...complet, versement: true, clientId: 4, verse: "15000" })).toEqual([]);
+    expect(champsManquants({ ...complet, versement: true, clientId: 4, verse: 2500.5 })).toEqual([]);
+    for (const v of ["", null, 0, -100, "abc"]) {
+      expect(champsManquants({ ...complet, versement: true, clientId: 4, verse: v })).toEqual(["verse"]);
+    }
+    expect(champsManquants({ ...complet, versement: true, clientId: null, verse: 1000 })).toEqual(["clientId"]);
   });
 });
 

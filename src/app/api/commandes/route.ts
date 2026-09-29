@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
+import { authOptions, droits } from "@/lib/auth";
+import { jsonErreur, refusAcces } from "@/lib/api";
 import { getServerSession } from "next-auth";
 import { enregistrer } from "@/lib/finances";
+import { MODES } from "@/lib/modes";
 import { Prisma } from "@prisma/client";
 import { toPlain } from "@/lib/serialize";
 import { CAS_B, STATUTS } from "@/lib/workflow";
@@ -55,7 +57,17 @@ export async function POST(req: NextRequest) {
   }
 
   const prixChip7 = Number(data.prixChip7 ?? 0);
-  const verse = Number(data.verse ?? 0);
+  // Versement reçu avec la commande (choix Oui / Non obligatoire, montant et client contrôlés ci-dessus)
+  const verse = data.versement === true ? Math.round(Number(data.verse) * 100) / 100 : 0;
+  const modeVersement = String(data.modeVersement || "Espèces");
+  if (verse > 0) {
+    // Mêmes droits que l'enregistrement d'un versement depuis la fiche client
+    const refus = refusAcces(droits(session), { roles: ["finance", "administration", "gerant"] });
+    if (refus) return jsonErreur(403, `Versement : ${refus}`);
+    if (!(MODES as readonly string[]).includes(modeVersement)) {
+      return NextResponse.json({ error: `Mode de paiement inconnu : ${modeVersement}` }, { status: 400 });
+    }
+  }
 
   // Code commande (01545/26) attribué dans la même transaction que la création (non consommé en cas d'échec)
   const commande = await db.$transaction(async (tx) => tx.commande.create({
@@ -94,20 +106,25 @@ export async function POST(req: NextRequest) {
   }));
   const nextNum = commande.numeroCommande;
 
-  // Record initial versement if any
-  if (verse > 0 && data.clientId) {
+  // Versement à la réception : rattaché à cette commande même si son prix n'est pas encore fixé
+  // (il vient du devis ; le reste à payer se recalcule à la validation). Statut financier : « Acompte encaissé ».
+  let numeroRecu: string | null = null;
+  let avertissement: string | null = null;
+  if (verse > 0) {
     try {
-      await enregistrer(Number(data.clientId), verse, {
+      const versementId = await enregistrer(Number(data.clientId), verse, {
         source: "saisie",
+        mode: modeVersement,
         saisiPar: session.user?.name || undefined,
         note: "Versement à la création de la commande",
         affectations: [{ commandeId: commande.id, montant: verse }],
+        autoriserTropPercu: true,
       });
+      numeroRecu =
+        (await db.versement.findUnique({ where: { id: versementId }, select: { numeroRecu: true } }))?.numeroRecu ?? null;
     } catch (e: any) {
-      return NextResponse.json(
-        { error: e.message || "Erreur versement" },
-        { status: 400 }
-      );
+      // La commande existe déjà : ne pas la faire passer pour un échec (elle serait ressaisie en double)
+      avertissement = `Commande créée, mais le versement n'a pas été enregistré : ${e.message || "erreur inconnue"}. Enregistrez-le depuis la fiche client.`;
     }
   }
 
@@ -122,5 +139,8 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  return NextResponse.json({ id: commande.id, numero: nextNum, message: "Commande créée" }, { status: 201 });
+  return NextResponse.json(
+    { id: commande.id, numero: nextNum, message: "Commande créée", verse, numeroRecu, avertissement },
+    { status: 201 }
+  );
 }

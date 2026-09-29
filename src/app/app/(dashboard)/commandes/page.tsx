@@ -295,9 +295,14 @@ export default function CommandesPage() {
                       {formatDA(cmd.verse, 0)}
                     </TableCell>
                     <TableCell className="text-right font-mono text-xs">
-                      <span className={cmd.reste_a_payer > 0 ? "text-destructive font-semibold" : "text-muted-foreground"}>
-                        {formatDA(cmd.reste_a_payer, 0)}
-                      </span>
+                      {/* Versement reçu avant le devis : pas de montant dû, donc pas de reste négatif */}
+                      {Number(cmd.prix_chip7) <= 0 && Number(cmd.verse) > 0 ? (
+                        <span className="text-muted-foreground" title="Montant dû fixé à la validation du devis">—</span>
+                      ) : (
+                        <span className={cmd.reste_a_payer > 0 ? "text-destructive font-semibold" : "text-muted-foreground"}>
+                          {formatDA(cmd.reste_a_payer, 0)}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-center gap-1">
