@@ -8,6 +8,7 @@ import { toPlain } from "@/lib/serialize";
 import { CAS_B, STATUTS } from "@/lib/workflow";
 import { prochainNumero } from "@/lib/numerotation";
 import { statutFinancier } from "@/lib/finance-statut";
+import { champsManquants, messageManquants } from "@/lib/commande-obligatoires";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -47,11 +48,10 @@ export async function POST(req: NextRequest) {
   if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
 
   const data = await req.json();
-  if (!String(data.nomFichier ?? "").trim()) {
-    return NextResponse.json({ error: "Le nom du fichier est obligatoire" }, { status: 400 });
-  }
-  if (!String(data.typeCarton ?? "").trim()) {
-    return NextResponse.json({ error: "Le type de carton est obligatoire" }, { status: 400 });
+  // Contrôlé avant l'attribution du numéro : un refus ne consomme pas de code commande
+  const manquants = champsManquants(data);
+  if (manquants.length > 0) {
+    return NextResponse.json({ error: messageManquants(manquants), manquants }, { status: 400 });
   }
 
   const prixChip7 = Number(data.prixChip7 ?? 0);

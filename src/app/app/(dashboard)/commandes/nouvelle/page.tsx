@@ -23,8 +23,9 @@ import {
   AlertCircle,
   UserPlus,
 } from "lucide-react";
-import { formatBytes } from "@/lib/utils";
+import { cn, formatBytes } from "@/lib/utils";
 import { CAS_B } from "@/lib/workflow";
+import { champsManquants, labelChamp, type CleObligatoire } from "@/lib/commande-obligatoires";
 import { useToast } from "@/components/ui/toast";
 import { ClientPicker, type ClientOption } from "@/components/clients/client-picker";
 import { ClientFormDialog } from "@/components/clients/client-form-dialog";
@@ -43,6 +44,21 @@ interface FichierLocal {
 
 const selectClass =
   "flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm";
+
+/** Champ du formulaire à mettre au premier plan pour chaque donnée obligatoire. */
+const ID_CHAMP: Record<CleObligatoire, string> = {
+  nomFichier: "nomFichier",
+  dateCommande: "date",
+  canalReception: "canal",
+  typeCarton: "typeCarton",
+  typeMachine: "typeMachine",
+  largeurContourMm: "margeContour",
+  effetMiroir: "effetMiroir",
+};
+
+function Obligatoire({ visible }: { visible: boolean }) {
+  return visible ? <p className="text-xs text-destructive">Obligatoire</p> : null;
+}
 
 function sansExtension(nom: string) {
   const i = nom.lastIndexOf(".");
@@ -63,12 +79,13 @@ export default function NouvelleCommandePage() {
   const [fichiers, setFichiers] = useState<FichierLocal[]>([]);
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [cartonManquant, setCartonManquant] = useState(false);
+  // Après une première tentative d'envoi, les champs obligatoires encore vides restent signalés
+  const [verifie, setVerifie] = useState(false);
   const [form, setForm] = useState<any>({
     clientId: null,
     nomFichier: "",
     dateCommande: new Date().toISOString().split("T")[0],
-    canalReception: "WhatsApp",
+    canalReception: "",
     typeEntree: "TRACE_FOURNI",
     quantite: 1,
     avecFacture: false,
@@ -77,10 +94,14 @@ export default function NouvelleCommandePage() {
     delaiEnlevementJ: 0,
     longueurMm: "",
     largeurMm: "",
-    effetMiroir: false,
+    effetMiroir: null, // true / false : choix Oui / Non obligatoire
     largeurContourMm: "",
     fichierRecu: false,
   });
+
+  const manquants = verifie ? champsManquants(form) : [];
+  const invalide = (cle: CleObligatoire) => manquants.includes(cle);
+  const rouge = (cle: CleObligatoire) => invalide(cle) && "border-destructive ring-1 ring-destructive";
 
   async function chargerClients(): Promise<ClientOption[]> {
     const d = await fetch("/api/clients").then((r) => r.json()).catch(() => []);
@@ -152,20 +173,27 @@ export default function NouvelleCommandePage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.nomFichier.trim()) {
-      toast({ title: "Nom du fichier obligatoire", variant: "error" });
-      return;
-    }
-    if (!form.typeCarton) {
-      setCartonManquant(true);
+    const manque = champsManquants(form);
+    if (manque.length > 0) {
+      setVerifie(true);
+      // Une liste vide dans Paramètres empêche de choisir : le dire plutôt que de laisser chercher
+      const listes: [CleObligatoire, string[]][] = [
+        ["typeCarton", typesCarton],
+        ["typeMachine", typesMachine],
+        ["largeurContourMm", margesContour],
+      ];
+      const vides = listes.filter(([cle, v]) => manque.includes(cle) && v.length === 0).map(([cle]) => labelChamp(cle));
       toast({
-        title: "Type de carton obligatoire",
-        description: typesCarton.length
-          ? "Choisissez le type de carton dans « Caractéristiques techniques »."
-          : "La liste des types de carton est vide : ajoutez-les d'abord dans Paramètres.",
+        title: manque.length > 1 ? `${manque.length} champs obligatoires à remplir` : `${labelChamp(manque[0])} obligatoire`,
+        description: [
+          manque.map(labelChamp).join(", "),
+          vides.length ? `Liste vide dans Paramètres : ${vides.join(", ")}` : "",
+        ]
+          .filter(Boolean)
+          .join(" — "),
         variant: "error",
       });
-      const champ = document.getElementById("typeCarton");
+      const champ = document.getElementById(ID_CHAMP[manque[0]]);
       champ?.scrollIntoView({ behavior: "smooth", block: "center" });
       champ?.focus({ preventScroll: true });
       return;
@@ -176,8 +204,8 @@ export default function NouvelleCommandePage() {
     const res = await fetch("/api/commandes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      // largeur_contour_mm est un entier en base
-      body: JSON.stringify({ ...form, largeurContourMm: Math.round(Number(form.largeurContourMm) || 0) }),
+      // largeur_contour_mm est un entier en base (valeur choisie dans la liste des marges)
+      body: JSON.stringify({ ...form, largeurContourMm: Number(form.largeurContourMm) }),
     });
     const result = await res.json();
     if (!res.ok) {
@@ -294,34 +322,42 @@ export default function NouvelleCommandePage() {
                     value={form.nomFichier}
                     onChange={(e) => update("nomFichier", e.target.value)}
                     placeholder="ex. FORME-123"
-                    required
+                    aria-invalid={invalide("nomFichier") || undefined}
+                    className={cn(rouge("nomFichier"))}
                   />
+                  <Obligatoire visible={invalide("nomFichier")} />
                 </div>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-2">
-                  <Label htmlFor="date">Date</Label>
+                  <Label htmlFor="date">Date *</Label>
                   <Input
                     id="date"
                     type="date"
                     value={form.dateCommande}
                     onChange={(e) => update("dateCommande", e.target.value)}
+                    aria-invalid={invalide("dateCommande") || undefined}
+                    className={cn(rouge("dateCommande"))}
                   />
+                  <Obligatoire visible={invalide("dateCommande")} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="canal">Canal de réception</Label>
+                  <Label htmlFor="canal">Canal de réception *</Label>
                   <select
                     id="canal"
                     value={form.canalReception}
                     onChange={(e) => update("canalReception", e.target.value)}
-                    className={selectClass}
+                    aria-invalid={invalide("canalReception") || undefined}
+                    className={cn(selectClass, rouge("canalReception"))}
                   >
+                    <option value="">— Choisir —</option>
                     {CANAUX.map((c) => (
                       <option key={c} value={c}>
                         {c}
                       </option>
                     ))}
                   </select>
+                  <Obligatoire visible={invalide("canalReception")} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="delai">Délai enlèvement (j)</Label>
@@ -373,24 +409,24 @@ export default function NouvelleCommandePage() {
                   liste="types-carton"
                   valeurs={typesCarton}
                   value={form.typeCarton}
-                  onChange={(v) => {
-                    update("typeCarton", v);
-                    if (v) setCartonManquant(false);
-                  }}
+                  onChange={(v) => update("typeCarton", v)}
                   obligatoire
-                  invalide={cartonManquant}
+                  invalide={invalide("typeCarton")}
                 />
-                {cartonManquant && <p className="text-xs text-destructive">Le type de carton est obligatoire</p>}
+                <Obligatoire visible={invalide("typeCarton")} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="typeMachine">Type machine</Label>
+                <Label htmlFor="typeMachine">Type machine *</Label>
                 <ListeSelect
                   id="typeMachine"
                   liste="types-machine"
                   valeurs={typesMachine}
                   value={form.typeMachine}
                   onChange={(v) => update("typeMachine", v)}
+                  obligatoire
+                  invalide={invalide("typeMachine")}
                 />
+                <Obligatoire visible={invalide("typeMachine")} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="longueur">Longueur (mm)</Label>
@@ -413,24 +449,33 @@ export default function NouvelleCommandePage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="margeContour">Marge contour</Label>
+                <Label htmlFor="margeContour">Marge contour *</Label>
                 <ListeSelect
                   id="margeContour"
                   liste="marges-contour"
                   valeurs={margesContour}
                   value={String(form.largeurContourMm ?? "")}
                   onChange={(v) => update("largeurContourMm", v)}
+                  obligatoire
+                  invalide={invalide("largeurContourMm")}
                 />
+                <Obligatoire visible={invalide("largeurContourMm")} />
               </div>
-              <label className="flex items-center gap-2 self-end pb-3 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.effetMiroir}
-                  onChange={(e) => update("effetMiroir", e.target.checked)}
-                  className="h-4 w-4 rounded border-input"
-                />
-                Effet miroir
-              </label>
+              <div className="space-y-2">
+                <Label htmlFor="effetMiroir">Effet miroir *</Label>
+                <select
+                  id="effetMiroir"
+                  value={form.effetMiroir === true ? "oui" : form.effetMiroir === false ? "non" : ""}
+                  onChange={(e) => update("effetMiroir", e.target.value === "" ? null : e.target.value === "oui")}
+                  aria-invalid={invalide("effetMiroir") || undefined}
+                  className={cn(selectClass, rouge("effetMiroir"))}
+                >
+                  <option value="">— Choisir —</option>
+                  <option value="oui">Oui</option>
+                  <option value="non">Non</option>
+                </select>
+                <Obligatoire visible={invalide("effetMiroir")} />
+              </div>
             </CardContent>
           </Card>
 
