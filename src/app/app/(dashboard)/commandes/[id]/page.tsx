@@ -27,7 +27,9 @@ import { FichiersPanel, type FichierEntry } from "@/components/commandes/fichier
 import { DocumentsPanel } from "@/components/commandes/documents-panel";
 import { LogistiquePanel } from "@/components/commandes/logistique-panel";
 import { FinancePanel } from "@/components/commandes/finance-panel";
+import { ArchivePanel } from "@/components/commandes/archive-panel";
 import { useToast } from "@/components/ui/toast";
+import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
 
 interface CommandeDetail {
   id: number;
@@ -252,7 +254,14 @@ export default function CommandeDetailPage() {
             </div>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          <LienImpression
+            href={cheminImpression.reception(commande.id)}
+            titre="Imprimer la fiche de réception"
+            className="h-9"
+          >
+            Fiche de réception
+          </LienImpression>
           {solde ? (
             <Button variant="outline" size="sm" className="text-amber-600" onClick={() => setShowPaiement(true)}>
               <XCircle className="h-4 w-4" />
@@ -406,6 +415,9 @@ export default function CommandeDetailPage() {
         <LogistiquePanel commande={commande} tentatives={tentatives} />
         <DocumentsPanel documents={documents} erreur={erreurDocuments} />
       </div>
+
+      {/* Dossier d'archive (11a) : rechargé à chaque rechargement de la fiche, comme le bloc Finance */}
+      <ArchivePanel commandeId={commande.id} version={financeRefresh} />
 
       {/* History */}
       <Card className="cmyk-border-top">

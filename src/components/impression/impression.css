@@ -1,0 +1,42 @@
+/* CHIP7 — Documents imprimables (/app/imprimer/…) : format A4, lisible en noir et blanc. */
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+/* Une ligne de tableau n'est jamais coupée entre deux pages ; l'en-tête se répète */
+.feuille-impression tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.feuille-impression thead {
+  display: table-header-group;
+}
+
+@media screen {
+  /* Aperçu : feuille A4 (210 mm, marges 12 mm) */
+  .feuille-impression {
+    width: 210mm;
+    max-width: 100%;
+    min-height: 297mm;
+    padding: 12mm;
+    border: 1px solid #d4d4d4;
+    box-shadow: 0 2px 12px rgb(0 0 0 / 0.08);
+  }
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    color: #000;
+  }
+  .feuille-impression {
+    width: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+}

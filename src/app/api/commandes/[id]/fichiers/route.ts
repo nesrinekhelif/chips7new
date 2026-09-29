@@ -3,6 +3,10 @@ import { db } from "@/lib/db";
 import { route } from "@/lib/api";
 import { uploadFile, isConfigured } from "@/lib/storage";
 import { estTypeFichier, TYPES_FICHIER } from "@/lib/fichiers";
+import { ROLES } from "@/lib/workflow";
+
+// Lecture : tout utilisateur connecté. Dépôt : au moins un rôle métier (un administrateur passe toujours).
+const ACCES_DEPOT = { roles: ROLES, refus: "Dépôt de fichier réservé aux utilisateurs ayant un rôle de la procédure" };
 
 export const GET = route<{ id: string }>(async ({ id }) => {
   const fichiers = await db.commandeFichier.findMany({
@@ -78,4 +82,4 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
     { id: fichier.id, nomOriginal: fichier.nomOriginal, type: fichier.type, message: "Fichier uploadé" },
     { status: 201 }
   );
-});
+}, ACCES_DEPOT);

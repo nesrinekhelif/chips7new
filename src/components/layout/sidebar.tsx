@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import {
+  Inbox,
   LayoutDashboard,
   Package,
   KanbanSquare,
@@ -33,7 +34,13 @@ type NavItem = {
   roles?: string[];
 };
 
+/** Entrée « Ma file » : badge = commandes avec une action prête (GET /api/file?compte=1). */
+const HREF_FILE = "/app/file";
+/** Rafraîchissement du badge « Ma file ». */
+const RAFRAICHISSEMENT_FILE_MS = 60_000;
+
 const navItems: NavItem[] = [
+  { href: HREF_FILE, label: "Ma file", icon: Inbox },
   { href: "/app", label: "Tableau de bord", icon: LayoutDashboard },
   { href: "/app/commandes", label: "Commandes", icon: Package },
   { href: "/app/kanban", label: "Pipeline", icon: KanbanSquare },
@@ -52,6 +59,30 @@ export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const { data: session } = useSession();
+  const [aFaire, setAFaire] = useState<number | null>(null);
+  const connecte = !!session;
+
+  // Badge « Ma file » : au chargement, à chaque changement de page et toutes les 60 s
+  useEffect(() => {
+    if (!connecte) return;
+    let actif = true;
+    const charger = async () => {
+      try {
+        const res = await fetch("/api/file?compte=1");
+        const data = await res.json().catch(() => null);
+        if (actif && res.ok && typeof data?.total === "number") setAFaire(data.total);
+      } catch {
+        // Badge simplement non mis à jour
+      }
+    };
+    charger();
+    const t = setInterval(charger, RAFRAICHISSEMENT_FILE_MS);
+    return () => {
+      actif = false;
+      clearInterval(t);
+    };
+  }, [connecte, pathname]);
+
   const user = (session?.user ?? {}) as { role?: string; roles?: string[] };
   const estAdmin = user.role === "admin";
   const roles = Array.isArray(user.roles) ? user.roles : [];
@@ -114,6 +145,14 @@ export function Sidebar() {
                 <span className={cn(collapsed && "hidden", "truncate")}>
                   {item.label}
                 </span>
+                {item.href === HREF_FILE && !!aFaire && !collapsed && (
+                  <span
+                    className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs font-bold text-[#b40063]"
+                    title={`${aFaire} commande${aFaire > 1 ? "s" : ""} avec une action prête`}
+                  >
+                    {aFaire > 99 ? "99+" : aFaire}
+                  </span>
+                )}
               </Link>
             );
           })}

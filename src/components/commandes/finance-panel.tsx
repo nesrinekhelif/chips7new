@@ -13,6 +13,7 @@ import {
 } from "@/lib/finance-statut";
 import type { financeDeLaCommande } from "@/lib/factures-serveur";
 import { STATUTS } from "@/lib/workflow";
+import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
 import { formatDateHeure } from "./devis-panel";
 
 // ─────────────────────────── Contrat d'API (GET /api/commandes/[id]/finance) ───────────────────────────
@@ -182,9 +183,13 @@ export function FinancePanel({
                       <Info label="Total TTC" valeur={formatDA(data.facture.montantTtc)} fort />
                       <Info label="BL de référence" valeur={data.facture.blNumero || "—"} mono />
                     </dl>
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      Consultable dans le panneau Documents.
-                    </p>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-muted-foreground">Consultable dans le panneau Documents.</p>
+                      <LienImpression
+                        href={cheminImpression.facture(data.facture.id)}
+                        titre={`Imprimer ${data.facture.numero}`}
+                      />
+                    </div>
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
@@ -226,6 +231,9 @@ export function FinancePanel({
                       <TableHead>Mode</TableHead>
                       <TableHead className="text-right">Montant</TableHead>
                       <TableHead className="text-right">Affecté ici</TableHead>
+                      <TableHead className="w-10">
+                        <span className="sr-only">Reçu</span>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -240,6 +248,13 @@ export function FinancePanel({
                         <TableCell className="whitespace-nowrap text-right font-mono text-xs">{formatDA(v.montant)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right font-mono text-xs text-green-600">
                           {formatDA(v.montantAffecte)}
+                        </TableCell>
+                        <TableCell className="py-1 text-right">
+                          {v.numeroRecu && (
+                            <LienImpression href={cheminImpression.recu(v.id)} titre={`Imprimer le reçu ${v.numeroRecu}`}>
+                              Reçu
+                            </LienImpression>
+                          )}
                         </TableCell>
                       </TableRow>
                     ))}

@@ -11,6 +11,7 @@ export const GET = route<{ id: string }>(async ({ id }) => {
   return NextResponse.json(interactions);
 });
 
+// Lecture : tout utilisateur connecté ; écriture : administration, gérant, finance (comme les fiches clients)
 export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   const data = await req.json();
 
@@ -26,4 +27,4 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
   });
 
   return NextResponse.json({ id: interaction.id, message: "Interaction enregistrée" }, { status: 201 });
-});
+}, { roles: ["administration", "gerant", "finance"] });

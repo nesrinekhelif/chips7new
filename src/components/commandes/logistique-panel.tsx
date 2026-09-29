@@ -5,11 +5,15 @@ import { Badge } from "@/components/ui/badge";
 import { Factory, Truck } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { RESULTAT_TENTATIVE_LABELS, type ResultatTentative, type TentativeDTO } from "@/lib/documents";
+import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
 import { formatDateHeure } from "./devis-panel";
 import { MODE_RECEPTION_LABELS } from "./documents-panel";
 
 /** Champs de la commande (GET /api/commandes/[id], snake_case) affichés dans le bloc. */
 export interface CommandePourLogistique {
+  id: number;
+  /** Fin de production déclarée (étape 6) : fiche de fin de production imprimable. */
+  date_fin_production?: string | null;
   type_lame?: string | null;
   matiere_support?: string | null;
   delai_production_j?: number | null;
@@ -50,10 +54,17 @@ export function LogistiquePanel({
   return (
     <Card className="cmyk-border-top">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Factory className="h-5 w-5" />
-          Production &amp; logistique
-        </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2">
+            <Factory className="h-5 w-5" />
+            Production &amp; logistique
+          </CardTitle>
+          {c.date_fin_production && (
+            <LienImpression href={cheminImpression.finProduction(c.id)} titre="Imprimer la fiche de fin de production">
+              Fiche de fin de production
+            </LienImpression>
+          )}
+        </div>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         <Bloc titre="Production">

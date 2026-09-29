@@ -18,6 +18,7 @@ import { cn, formatDA, formatDate } from "@/lib/utils";
 import { CAS_B, STATUTS } from "@/lib/workflow";
 import { DEVIS, arrondi2, calculerDevis, estAvenantEnCours, totalLigne } from "@/lib/devis";
 import { useToast } from "@/components/ui/toast";
+import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
 
 // ─────────────────────────── Contrat d'API (GET/PUT /api/commandes/[id]/devis) ───────────────────────────
 
@@ -436,12 +437,22 @@ export function DevisPanel({
                   : "Aucun devis pour cette commande."}
             </CardDescription>
           </div>
-          {editable && (
-            <Button onClick={enregistrer} disabled={saving || (courant ? !modifie : form.lignes.length === 0)}>
-              {saving ? <Loader2 className="animate-spin" /> : <Save />}
-              {avenantEnCours ? "Enregistrer l'avenant" : "Enregistrer le brouillon"}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Impression de la version affichée (enregistrée) */}
+            {courant && (
+              <LienImpression
+                href={cheminImpression.devis(courant.id)}
+                titre={`Imprimer ${courant.numeroDevis}`}
+                className="h-10"
+              />
+            )}
+            {editable && (
+              <Button onClick={enregistrer} disabled={saving || (courant ? !modifie : form.lignes.length === 0)}>
+                {saving ? <Loader2 className="animate-spin" /> : <Save />}
+                {avenantEnCours ? "Enregistrer l'avenant" : "Enregistrer le brouillon"}
+              </Button>
+            )}
+          </div>
         </div>
       </CardHeader>
 
