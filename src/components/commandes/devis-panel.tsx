@@ -150,7 +150,7 @@ export interface CommandePourDevis {
   largeur_mm: number | null;
 }
 
-const ROLES_EDITION = ["technique", "gerant"];
+const ROLES_EDITION = ["administration", "gerant"];
 const selectClass = "flex h-10 w-full rounded-md border border-input bg-white px-2 text-sm disabled:opacity-50";
 const r2 = arrondi2;
 const num = (s: string) => {
@@ -518,7 +518,7 @@ export function DevisPanel({
           )}
           {!editable && courant?.statut === DEVIS.BROUILLON && (recue || avenantEnCours) && !aLeRole && (
             <Alerte ton="neutral" icone={<Lock className="h-4 w-4" />}>
-              Modification réservée au service technique et au gérant
+              Modification réservée à l'administration et au gérant
             </Alerte>
           )}
         </div>

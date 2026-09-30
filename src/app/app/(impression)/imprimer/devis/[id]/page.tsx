@@ -124,7 +124,7 @@ export default async function DevisImprimePage({ params }: Props) {
         titre="Validation"
         cases={[
           {
-            label: "Établi par (service technique)",
+            label: "Établi par (administration)",
             nom: d.proposePar,
             detail: d.proposeLe ? `Le ${dateFr(d.proposeLe)}` : null,
             indication: "Nom + signature",

@@ -67,6 +67,7 @@ function versDossier(
     devisValideLe: commande.devisValideLe,
     dateDevisEnvoye: commande.dateDevisEnvoye,
     dateConfirmation: commande.dateConfirmation,
+    demandeTraceLe: commande.demandeTraceLe,
     traceValideLe: commande.traceValideLe,
     traceValideClientLe: commande.traceValideClientLe,
     dateFinProduction: commande.dateFinProduction,

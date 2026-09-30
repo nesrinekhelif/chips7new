@@ -139,5 +139,5 @@ export const PUT = route<{ id: string }>(
 
     return NextResponse.json(await devisDeLaCommande(id));
   },
-  { roles: ["technique", "gerant"] }
+  { roles: ["administration", "gerant"] }
 );

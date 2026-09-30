@@ -117,6 +117,10 @@ describe("parcours complet — cas A, retrait client", () => {
 describe("parcours complet — cas B, livraison", () => {
   it("modèle converti, livraison avec un échec puis une seconde tentative", () => {
     let d = avecDevis({ typeEntree: CAS_B, accuseEnvoyeLe: T, fichiers: { MODELE: 1 } });
+    // Pas de tracé : l'administration demande sa conception au service technique
+    expect(actionsDisponibles(d).map((a) => a.id)).not.toContain("valider_trace");
+    d = appliquer(d, "demander_trace", { note: "Boîte reçue, 300 x 200 mm" });
+    expect(d.demandeTraceLe).toBe(T);
     // Conversion avant le devis définitif : il faut le tracé converti, le modèle ne suffit pas
     expect(verifier(action("valider_trace"), d, {}).ok).toBe(false);
     d = { ...d, fichiers: { MODELE: 1, TRACE_CONVERTI: 1 } };
@@ -256,8 +260,10 @@ describe("devis", () => {
     const soumis = actionsDisponibles(avecDevis({ devisStatut: DEVIS.SOUMIS })).map((a) => a.id);
     expect(soumis).toEqual(expect.arrayContaining(["valider_devis", "ajuster_devis"]));
     expect(soumis).not.toContain("soumettre_devis");
-    expect(peutAgir(action("soumettre_devis"), ["technique"], false)).toBe(true);
-    expect(peutAgir(action("ajuster_devis"), ["technique"], false)).toBe(false);
+    // Le devis initial est préparé par l'administration, validé ou renvoyé par le gérant
+    expect(peutAgir(action("soumettre_devis"), ["administration"], false)).toBe(true);
+    expect(peutAgir(action("soumettre_devis"), ["technique"], false)).toBe(false);
+    expect(peutAgir(action("ajuster_devis"), ["administration"], false)).toBe(false);
   });
 
   it("ajustement : le devis repart en brouillon avec le motif", () => {
@@ -292,15 +298,22 @@ describe("devis", () => {
     expect(a.effetsDevis?.(avecDevis(), {}, ctx)).toMatchObject({ estimationPreliminaire: false });
   });
 
-  it("cas B : la conversion du tracé est possible dès la réception", () => {
-    const b = avecDevis({ typeEntree: CAS_B, nbFichiers: 1, fichiers: { TRACE_CONVERTI: 1 } });
+  it("cas B : demande de conception par l'administration, puis conversion dès la réception", () => {
+    const sansDemande = avecDevis({ typeEntree: CAS_B, nbFichiers: 1, fichiers: { TRACE_CONVERTI: 1 } });
+    const ids = actionsDisponibles(sansDemande).map((a) => a.id);
+    expect(ids).toContain("demander_trace");
+    expect(ids).not.toContain("valider_trace");
+    expect(peutAgir(action("demander_trace"), ["administration"], false)).toBe(true);
+    expect(peutAgir(action("demander_trace"), ["technique"], false)).toBe(false);
+    const b = appliquer(sansDemande, "demander_trace");
+    expect(actionsDisponibles(b).map((a) => a.id)).not.toContain("demander_trace");
     expect(actionsDisponibles(b).map((a) => a.id)).toContain("valider_trace");
     expect(appliquer(b, "valider_trace").traceValideLe).toBe(T);
     expect(actionsDisponibles(b).map((a) => a.id)).not.toContain("valider_trace_client");
-    // Cas A : le tracé se valide après confirmation seulement
-    expect(
-      actionsDisponibles(avecDevis({ nbFichiers: 1, fichiers: { TRACE_CLIENT: 1 } })).map((a) => a.id)
-    ).not.toContain("valider_trace");
+    // Cas A : pas de demande de tracé, et le tracé se valide après confirmation seulement
+    const a = actionsDisponibles(avecDevis({ nbFichiers: 1, fichiers: { TRACE_CLIENT: 1 } })).map((x) => x.id);
+    expect(a).not.toContain("valider_trace");
+    expect(a).not.toContain("demander_trace");
   });
 
   it("la référence technique n'est plus une action de la procédure", () => {

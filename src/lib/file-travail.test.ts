@@ -64,7 +64,9 @@ describe("fileDeTravail", () => {
 
   it("indique les actions bloquées et leurs conditions manquantes", () => {
     const e = el({ accuseEnvoyeLe: new Date(), devisStatut: DEVIS.BROUILLON, devisNbLignes: 0, devisMontant: 0 });
-    const [item] = fileDeTravail([e], ["technique"], false);
+    // Le devis initial est préparé par l'administration : rien pour le service technique à cette étape
+    expect(fileDeTravail([e], ["technique"], false)).toEqual([]);
+    const [item] = fileDeTravail([e], ["administration"], false);
     const soumettre = item.actions.find((a) => a.id === "soumettre_devis")!;
     expect(soumettre.bloquee).toBe(true);
     expect(soumettre.manquantes).toEqual(["Au moins une ligne de devis", "Montant du devis supérieur à 0"]);

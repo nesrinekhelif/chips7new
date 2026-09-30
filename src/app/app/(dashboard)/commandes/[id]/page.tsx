@@ -80,6 +80,9 @@ interface CommandeDetail {
   date_devis_envoye: string | null;
   date_confirmation: string | null;
   preuve_confirmation: string | null;
+  demande_trace_le: string | null;
+  demande_trace_par: string | null;
+  demande_trace_note: string | null;
   trace_valide_le: string | null;
   trace_valide_client_le: string | null;
   date_fin_production: string | null;
@@ -417,6 +420,16 @@ export default function CommandeDetailPage() {
                 <p className="text-muted-foreground">{commande.observation}</p>
               </div>
             )}
+            {commande.type_entree === CAS_B && commande.demande_trace_le && (
+              <div className="border-t pt-3 text-sm">
+                <p className="font-medium">Demande de conception du tracé</p>
+                <p className="text-xs text-muted-foreground">
+                  Transmise au service technique le {formatDate(commande.demande_trace_le)}
+                  {commande.demande_trace_par ? ` par ${commande.demande_trace_par}` : ""}
+                </p>
+                {commande.demande_trace_note && <p className="mt-1 whitespace-pre-wrap">{commande.demande_trace_note}</p>}
+              </div>
+            )}
             {/* Timeline dates */}
             <div className="border-t pt-3">
               <p className="font-medium mb-2">Timeline</p>
@@ -426,6 +439,9 @@ export default function CommandeDetailPage() {
                 <div>Devis envoyé: {formatDate(commande.date_devis_envoye)}</div>
                 <div>Confirmée: {formatDate(commande.date_confirmation)}</div>
                 <div>Tracé validé: {formatDate(commande.trace_valide_le)}</div>
+                {commande.type_entree === CAS_B && (
+                  <div>Tracé demandé: {formatDate(commande.demande_trace_le)}</div>
+                )}
                 {commande.type_entree === CAS_B && (
                   <div>Tracé validé client: {formatDate(commande.trace_valide_client_le)}</div>
                 )}

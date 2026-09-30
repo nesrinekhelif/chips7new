@@ -78,7 +78,7 @@ export const STATUTS_DUS: Statut[] = STATUTS_COMMANDE.filter(
 
 export const ETAPES: { num: number; titre: string; phase: Phase; roles: Role[] }[] = [
   { num: 1, titre: "Réception commande", phase: "Commerciale", roles: ["administration"] },
-  { num: 2, titre: "Devis — validation gérant", phase: "Commerciale", roles: ["technique", "gerant"] },
+  { num: 2, titre: "Devis — validation gérant", phase: "Commerciale", roles: ["administration", "gerant"] },
   { num: 3, titre: "Envoi devis client", phase: "Commerciale", roles: ["administration"] },
   { num: 4, titre: "Confirmation client", phase: "Commerciale", roles: ["administration"] },
   { num: 5, titre: "Service technique", phase: "Technique", roles: ["technique"] },
@@ -127,6 +127,8 @@ export interface Dossier {
   devisValideLe?: DateLike;
   dateDevisEnvoye?: DateLike;
   dateConfirmation?: DateLike;
+  /** Cas B : demande de conception du tracé transmise au service technique par l'administration. */
+  demandeTraceLe?: DateLike;
   traceValideLe?: DateLike;
   traceValideClientLe?: DateLike;
   dateFinProduction?: DateLike;
@@ -318,14 +320,40 @@ export const ACTIONS: ActionDef[] = [
     effets: (_d, s, ctx) => ({ accuseEnvoyeLe: ctx.maintenant, accuseCanal: txt(s, "canal") }),
     commentaire: (_d, s) => `Accusé de réception envoyé (${txt(s, "canal")})`,
   },
-  // ── Étape 2 — devis proposé par le technique, validé par le gérant ──
+  // ── Cas B — pas de tracé : l'administration demande sa conception au service technique ──
+  {
+    id: "demander_trace",
+    label: "Demander la conception du tracé",
+    description: "Cas B : le dessin, le modèle ou la boîte est transmis au service technique pour faire le tracé.",
+    etape: 1,
+    de: [STATUTS.RECUE],
+    roles: ["administration"],
+    variante: "outline",
+    visible: (d) => estCasB(d) && !fait(d.demandeTraceLe) && !fait(d.traceValideLe),
+    champs: [
+      {
+        cle: "note",
+        label: "Consignes pour le service technique",
+        type: "textarea",
+        aide: "Ce qui a été reçu (dessin, photo, boîte, échantillon), dimensions connues, délai souhaité.",
+      },
+    ],
+    effets: (_d, s, ctx) => ({
+      demandeTraceLe: ctx.maintenant,
+      demandeTracePar: ctx.par,
+      demandeTraceNote: txt(s, "note") || null,
+    }),
+    commentaire: (_d, s) =>
+      ["Demande de conception du tracé transmise au service technique", txt(s, "note")].filter(Boolean).join(" — "),
+  },
+  // ── Étape 2 — devis préparé par l'administration, validé par le gérant ──
   {
     id: "soumettre_devis",
     label: "Soumettre le devis au gérant",
     description: "Le devis (lignes, coefficient, délai) est proposé au gérant pour validation.",
     etape: 2,
     de: [STATUTS.RECUE],
-    roles: ["technique", "gerant"],
+    roles: ["administration", "gerant"],
     visible: (d) => d.devisStatut === DEVIS.BROUILLON,
     conditions: (d) => [
       { label: "Client identifié", ok: d.clientId !== null },
@@ -458,12 +486,13 @@ export const ACTIONS: ActionDef[] = [
     id: "valider_trace",
     label: "Tracé validé (technique)",
     description:
-      "Cas A : tracé client vérifié. Cas B : modèle converti en tracé exploitable (possible dès la réception, avant le devis définitif).",
+      "Cas A : tracé client vérifié. Cas B : modèle converti en tracé exploitable (dès la réception, sur demande de l'administration).",
     etape: 5,
-    // Cas B : la conversion peut précéder le devis définitif (au choix du gérant)
+    // Cas B : la conception du tracé peut précéder le devis, une fois demandée par l'administration
     de: [STATUTS.RECUE, STATUTS.CONFIRMEE],
     roles: ["technique"],
-    visible: (d) => !fait(d.traceValideLe) && (d.statut === STATUTS.CONFIRMEE || estCasB(d)),
+    visible: (d) =>
+      !fait(d.traceValideLe) && (d.statut === STATUTS.CONFIRMEE || (estCasB(d) && fait(d.demandeTraceLe))),
     champs: [{ cle: "commentaire", label: "Commentaire (corrections, format, machine…)", type: "textarea" }],
     conditions: (d) => [
       estCasB(d)
