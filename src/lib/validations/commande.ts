@@ -15,10 +15,10 @@ import {
 
 // Corps des routes d'écriture d'une commande : /api/commandes/[id] (PUT), …/actions, …/paiement.
 
-export const NOM_FICHIER_OBLIGATOIRE = "Le nom du fichier est obligatoire";
-export const ACTION_INCONNUE = "Action inconnue";
+const NOM_FICHIER_OBLIGATOIRE = "Le nom du fichier est obligatoire";
+const ACTION_INCONNUE = "Action inconnue";
 
-export const TYPES_ENTREE = ["TRACE_FOURNI", CAS_B] as const;
+const TYPES_ENTREE = ["TRACE_FOURNI", CAS_B] as const;
 
 // ─────────────────────────── PUT /api/commandes/[id] ───────────────────────────
 
@@ -74,8 +74,6 @@ export const commandeUpdateSchema = objet({
   ),
   statut: texte("Statut").nullable().optional(),
 });
-
-export type CommandeUpdate = z.output<typeof commandeUpdateSchema>;
 
 // ─────────────────────────── POST /api/commandes/[id]/actions ───────────────────────────
 

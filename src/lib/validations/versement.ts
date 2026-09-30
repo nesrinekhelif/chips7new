@@ -6,7 +6,6 @@ import { booleen, CORPS_INVALIDE, entier, nombre, objet, saisieNombre, texte, te
 // Les règles financières (mode connu, motif d'avoir, affectations, trop-perçu) restent dans lib/finances.
 
 export const TYPES_VERSEMENT = ["versement", "avoir", "remboursement"] as const;
-export type TypeVersement = (typeof TYPES_VERSEMENT)[number];
 
 const annulationSchema = objet({
   action: z.literal("annuler"),
@@ -73,5 +72,3 @@ export const versementSchema = z.preprocess(
     errorMap: () => ({ message: CORPS_INVALIDE }),
   })
 );
-
-export type CorpsVersement = z.output<typeof versementSchema>;

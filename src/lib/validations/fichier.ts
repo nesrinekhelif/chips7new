@@ -3,7 +3,7 @@
 
 export const TAILLE_MAX_IMPORT = 20 * 1024 * 1024; // 20 Mo : un classeur « Situation » pèse quelques centaines de ko
 
-export const FICHIER_VIDE = "Le fichier est vide";
+const FICHIER_VIDE = "Le fichier est vide";
 
 type Fichier = { name: string; size: number };
 
