@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireCorps, route } from "@/lib/api";
 import bcrypt from "bcryptjs";
-import { rolesValides } from "@/lib/workflow";
+import { utilisateurCreationSchema } from "@/lib/validations/utilisateur";
 
 export const GET = route(
   async () => {
@@ -27,11 +27,8 @@ export const GET = route(
 
 export const POST = route(
   async ({ req }) => {
-    const data = await req.json();
-
-    if (!data.username || !data.password) {
-      return NextResponse.json({ error: "Nom d'utilisateur et mot de passe requis" }, { status: 400 });
-    }
+    // Identifiants manquants → 400 « Nom d'utilisateur et mot de passe requis » (lib/validations/utilisateur)
+    const data = await lireCorps(req, utilisateurCreationSchema);
 
     const existing = await db.utilisateur.findUnique({
       where: { username: data.username },
@@ -46,10 +43,10 @@ export const POST = route(
       data: {
         username: data.username,
         passwordHash,
-        nom: data.nom || null,
-        role: data.role || "user",
-        roles: rolesValides(data.roles),
-        actif: data.actif !== false,
+        nom: data.nom,
+        role: data.role,
+        roles: data.roles,
+        actif: data.actif,
       },
     });
 

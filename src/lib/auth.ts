@@ -68,14 +68,6 @@ export async function getSession() {
   return getServerSession(authOptions);
 }
 
-export async function requireAuth() {
-  const session = await getSession();
-  if (!session) {
-    throw new Error("UNAUTHORIZED");
-  }
-  return session;
-}
-
 /** Rôles métier de l'utilisateur connecté ; un administrateur a tous les droits. */
 export function droits(session: Session | null): { roles: string[]; estAdmin: boolean; nom: string } {
   const user = (session?.user ?? {}) as { role?: string; roles?: string[]; name?: string | null };
@@ -84,12 +76,4 @@ export function droits(session: Session | null): { roles: string[]; estAdmin: bo
     estAdmin: user.role === "admin",
     nom: user.name || "Inconnu",
   };
-}
-
-export async function requireAdmin() {
-  const session = await requireAuth();
-  if ((session.user as any).role !== "admin") {
-    throw new Error("FORBIDDEN");
-  }
-  return session;
 }

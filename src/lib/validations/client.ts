@@ -60,19 +60,3 @@ export const clientSchema = z.object({
 
 /** Mise à jour partielle : seuls les champs présents dans le corps sont validés. */
 export const clientUpdateSchema = clientSchema.partial();
-
-/** Données validées, prêtes pour Prisma. */
-export type ClientData = z.output<typeof clientSchema>;
-
-/** Transforme une erreur zod en réponse API lisible. */
-export function formatZodError(error: z.ZodError) {
-  const fieldErrors: Record<string, string> = {};
-  for (const issue of error.issues) {
-    const key = issue.path.join(".") || "_";
-    if (!fieldErrors[key]) fieldErrors[key] = issue.message;
-  }
-  return {
-    error: Object.values(fieldErrors).join(" · ") || "Données invalides",
-    fieldErrors,
-  };
-}

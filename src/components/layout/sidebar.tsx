@@ -19,10 +19,12 @@ import {
   UserCog,
   ChevronsLeft,
   ChevronsRight,
-  Scissors,
   Settings,
+  FolderArchive,
+  Gauge,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Logo } from "@/components/layout/logo";
 
 type NavItem = {
   href: string;
@@ -45,9 +47,11 @@ const navItems: NavItem[] = [
   { href: "/app/commandes", label: "Commandes", icon: Package },
   { href: "/app/kanban", label: "Pipeline", icon: KanbanSquare },
   { href: "/app/devis", label: "Devis", icon: FileText },
+  { href: "/app/traces", label: "Base de tracés", icon: FolderArchive },
   { href: "/app/articles", label: "Articles", icon: Boxes },
   { href: "/app/clients", label: "Clients", icon: Users },
   { href: "/app/finances", label: "Finances", icon: Wallet },
+  { href: "/app/indicateurs", label: "Indicateurs", icon: Gauge },
   { href: "/app/analyse", label: "Business Analyse", icon: BarChart3 },
   { href: "/app/import", label: "Mise à jour", icon: Upload },
   { href: "/app/processus", label: "Processus", icon: BookOpen },
@@ -111,9 +115,7 @@ export function Sidebar() {
       >
         {/* Logo */}
         <div className="flex items-center gap-3 border-b border-white/20 px-5 py-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/15 backdrop-blur">
-            <Scissors className="h-6 w-6 text-white" />
-          </div>
+          <Logo className="h-10 w-10" />
           {!collapsed && (
             <div className="flex-1">
               <span className="text-lg font-bold text-white">CHIP7</span>

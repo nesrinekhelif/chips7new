@@ -74,17 +74,6 @@ export const STATUTS_DUS: Statut[] = STATUTS_COMMANDE.filter(
   (s) => s !== STATUTS.RECUE && s !== STATUTS.DEVIS_ENVOYE && s !== STATUTS.ANNULEE
 );
 
-/** Statuts de l'ancienne application / du fichier Excel → nouveaux statuts. */
-export const STATUTS_ANCIENS: Record<string, Statut> = {
-  Nouveau: STATUTS.RECUE,
-  "En attente technique": STATUTS.CONFIRMEE,
-  "En production": STATUTS.EN_PRODUCTION,
-  "En attente récupération": STATUTS.PRETE_LIVRAISON,
-  "En logistique": STATUTS.PRETE_LIVRAISON,
-  Livrée: STATUTS.LIVREE,
-  Soldé: STATUTS.CLOTUREE,
-};
-
 // ─────────────────────────── Étapes (1 à 11) ───────────────────────────
 
 export const ETAPES: { num: number; titre: string; phase: Phase; roles: Role[] }[] = [

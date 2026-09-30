@@ -15,6 +15,7 @@ import {
   MapPin,
   LogIn,
 } from "lucide-react";
+import { Logo } from "@/components/layout/logo";
 
 export const metadata: Metadata = {
   title: "CHIP7 — Formes de découpe sur mesure",
@@ -87,9 +88,7 @@ export default function SitePage() {
       <header className="sticky top-0 z-30 border-b bg-background/90 backdrop-blur">
         <div className="container flex h-16 items-center justify-between gap-4">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#00658e] to-[#b40063]">
-              <Scissors className="h-5 w-5 text-white" />
-            </span>
+            <Logo className="h-10 w-10" />
             <span className="text-lg font-bold tracking-tight">CHIP7</span>
           </Link>
           <nav className="hidden items-center gap-8 text-sm font-medium text-muted-foreground md:flex">

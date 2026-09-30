@@ -29,8 +29,7 @@ export class FinanceError extends Error {
   }
 }
 
-export const TYPES = ["versement", "avoir", "remboursement"] as const;
-export { MODES } from "./modes";
+import { TYPES_VERSEMENT as TYPES } from "./validations/versement";
 import { MODES } from "./modes";
 import { STATUTS, STATUTS_DUS } from "./workflow";
 import { prochainNumero } from "./numerotation";

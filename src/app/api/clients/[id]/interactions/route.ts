@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireCorps, route } from "@/lib/api";
+import { interactionSchema } from "@/lib/validations/interaction";
 
 export const GET = route<{ id: string }>(async ({ id }) => {
   const interactions = await db.clientInteraction.findMany({
@@ -13,16 +14,16 @@ export const GET = route<{ id: string }>(async ({ id }) => {
 
 // Lecture : tout utilisateur connecté ; écriture : administration, gérant, finance (comme les fiches clients)
 export const POST = route<{ id: string }>(async ({ req, id, session }) => {
-  const data = await req.json();
+  const data = await lireCorps(req, interactionSchema);
 
   const interaction = await db.clientInteraction.create({
     data: {
       clientId: id,
-      typeInteraction: data.typeInteraction || "Appel",
-      objet: data.objet || null,
-      contenu: data.contenu || null,
+      typeInteraction: data.typeInteraction,
+      objet: data.objet,
+      contenu: data.contenu,
       collaborateur: data.collaborateur || session.user?.name || "Gérant",
-      dateInteraction: data.dateInteraction ? new Date(data.dateInteraction) : new Date(),
+      dateInteraction: data.dateInteraction ?? new Date(),
     },
   });
 

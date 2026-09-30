@@ -121,11 +121,16 @@ model Commande {
   dateCloture          DateTime?         @map("date_cloture")
   dateAnnulation       DateTime?         @map("date_annulation")
   motifAnnulation      String?           @map("motif_annulation")
+  // Traçabilité (11b) : commande dont celle-ci est la recommande (tracé repris de l'archive)
+  commandeOrigineId    Int?              @map("commande_origine_id")
 
   createdAt            DateTime          @default(now()) @map("created_at")
   updatedAt            DateTime          @default(now()) @updatedAt @map("updated_at")
 
   client               Client?           @relation(fields: [clientId], references: [id])
+  // « origine » est déjà la provenance APP | IMPORT : la relation s'appelle commandeOrigine
+  commandeOrigine      Commande?         @relation("Recommande", fields: [commandeOrigineId], references: [id], onDelete: SetNull)
+  recommandes          Commande[]        @relation("Recommande")
   devis                Devis[]           // versions successives (v1, v2 après négociation…)
   historiqueStatuts    HistoriqueStatut[]
   tachesSuivi          TacheSuivi[]
@@ -138,6 +143,7 @@ model Commande {
   @@index([dateCommande], map: "idx_commandes_date")
   @@index([statut], map: "idx_commandes_statut")
   @@index([clientId], map: "idx_commandes_client")
+  @@index([commandeOrigineId], map: "idx_commandes_origine")
   @@map("commandes")
 }
 

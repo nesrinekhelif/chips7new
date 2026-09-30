@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   Card, CardContent, CardHeader, CardTitle,
@@ -14,7 +15,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  ArrowLeft, ArrowRight, CheckCircle, XCircle, History, Wallet,
+  ArrowLeft, ArrowRight, CheckCircle, XCircle, History, Wallet, Repeat,
 } from "lucide-react";
 import {
   formatDA, formatDate, STATUT_BADGE,
@@ -30,6 +31,8 @@ import { FinancePanel } from "@/components/commandes/finance-panel";
 import { ArchivePanel } from "@/components/commandes/archive-panel";
 import { useToast } from "@/components/ui/toast";
 import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
+import { RecommanderDialog, usePeutRecommander } from "@/components/traces/recommander-dialog";
+import { aUnTrace } from "@/lib/traces";
 
 interface CommandeDetail {
   id: number;
@@ -100,6 +103,9 @@ interface CommandeDetail {
   date_cloture: string | null;
   date_annulation: string | null;
   motif_annulation: string | null;
+  // Traçabilité (11b) : commande d'origine d'une recommande et recommandes de celle-ci
+  commande_origine: { id: number; numeroCommande: string } | null;
+  recommandes: { id: number; numeroCommande: string; dateCommande: string; statut: string }[];
 }
 
 interface HistoriqueEntry {
@@ -126,6 +132,8 @@ export default function CommandeDetailPage() {
   const [erreurDocuments, setErreurDocuments] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [showPaiement, setShowPaiement] = useState(false);
+  const [showRecommande, setShowRecommande] = useState(false);
+  const peutRecommander = usePeutRecommander();
   // Incrémenté après un dépôt / une suppression / un reclassement de fichier : les conditions de la procédure en dépendent
   const [version, setVersion] = useState(0);
   // Incrémenté après une action de procédure : la section Devis se recharge (statut, versions…)
@@ -224,11 +232,14 @@ export default function CommandeDetailPage() {
   }
 
   const solde = commande.reste_a_payer <= 0;
+  // Recommande rapide (11b) : seulement si un tracé de référence est archivé
+  const recommandable = peutRecommander && aUnTrace(fichiers);
+  const recommandes = Array.isArray(commande.recommandes) ? commande.recommandes : [];
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="icon" onClick={() => router.push("/app/commandes")}>
             <ArrowLeft className="h-5 w-5" />
@@ -251,10 +262,39 @@ export default function CommandeDetailPage() {
               </Badge>
               <Badge variant="neutral">{commande.avec_facture ? "Avec facture (TVA)" : "Sans facture (espèces)"}</Badge>
               {commande.origine === "IMPORT" && <Badge variant="neutral">Importée</Badge>}
+              {commande.commande_origine && (
+                <Link href={`/app/commandes/${commande.commande_origine.id}`} title="Ouvrir la commande d'origine">
+                  <Badge variant="neutral" className="hover:underline">
+                    <Repeat className="h-3 w-3" />
+                    Recommande de {commande.commande_origine.numeroCommande}
+                  </Badge>
+                </Link>
+              )}
             </div>
+            {recommandes.length > 0 && (
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <span>Recommandée {recommandes.length} fois :</span>
+                {recommandes.map((r) => (
+                  <Link
+                    key={r.id}
+                    href={`/app/commandes/${r.id}`}
+                    className="font-mono text-primary hover:underline"
+                    title={`${formatDate(r.dateCommande)} — ${r.statut}`}
+                  >
+                    {r.numeroCommande}
+                  </Link>
+                ))}
+              </p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
+          {recommandable && (
+            <Button variant="outline" size="sm" onClick={() => setShowRecommande(true)}>
+              <Repeat className="h-4 w-4" />
+              Recommander
+            </Button>
+          )}
           <LienImpression
             href={cheminImpression.reception(commande.id)}
             titre="Imprimer la fiche de réception"
@@ -472,6 +512,15 @@ export default function CommandeDetailPage() {
         onClose={() => setShowPaiement(false)}
         onSolder={handleSolder}
         onDetacher={handleDetacher}
+      />
+
+      <RecommanderDialog
+        commande={
+          showRecommande
+            ? { id: commande.id, numero: commande.numero_commande, designation: commande.nom_fichier }
+            : null
+        }
+        onClose={() => setShowRecommande(false)}
       />
     </div>
   );

@@ -1,8 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions, droits } from "@/lib/auth";
-import { jsonErreur, refusAcces } from "@/lib/api";
-import { getServerSession } from "next-auth";
+import { lireFichier, lireFormulaire, route } from "@/lib/api";
+import { estClasseurExcel, refusFichierImport } from "@/lib/validations/fichier";
 import { Prisma } from "@prisma/client";
 import * as XLSX from "xlsx";
 import { STATUTS } from "@/lib/workflow";
@@ -144,24 +143,17 @@ function parseWorkbook(buffer: Buffer): ImportLigne[] {
   return lignes;
 }
 
-export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
-  // L'import crée et met à jour des commandes, des clients et des versements en masse
-  const refus = refusAcces(droits(session), { roles: ["gerant"], refus: "Import réservé au gérant" });
-  if (refus) return jsonErreur(403, refus);
-
-  const formData = await req.formData();
-  const file = formData.get("file") as File | null;
-  if (!file) {
-    return NextResponse.json({ error: "Aucun fichier fourni" }, { status: 400 });
-  }
-
-  if (!file.name.toLowerCase().endsWith(".xlsx")) {
-    return NextResponse.json({ error: "Format non supporté : seul .xlsx est accepté" }, { status: 400 });
-  }
+// L'import crée et met à jour des commandes, des clients et des versements en masse
+export const POST = route(async ({ req }) => {
+  // Contrôle du fichier reçu (lib/validations/fichier) : présent, .xlsx, non vide, taille, contenu Excel
+  const file = lireFichier(await lireFormulaire(req));
+  const refus = refusFichierImport(file);
+  if (refus) return NextResponse.json({ error: refus }, { status: 400 });
 
   const buffer = Buffer.from(await file.arrayBuffer());
+  if (!estClasseurExcel(buffer)) {
+    return NextResponse.json({ error: "Le fichier n'est pas un classeur Excel valide" }, { status: 400 });
+  }
   let lignes: ImportLigne[];
 
   try {
@@ -330,4 +322,4 @@ export async function POST(req: NextRequest) {
     annee: anneeRef,
     message: `Import terminé: ${cree} créées, ${maj} mises à jour, ${ignore} ignorées`,
   });
-}
+}, { roles: ["gerant"], refus: "Import réservé au gérant" });

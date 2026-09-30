@@ -1,23 +1,16 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireCorps, route } from "@/lib/api";
 import bcrypt from "bcryptjs";
-import { rolesValides } from "@/lib/workflow";
+import { utilisateurUpdateSchema } from "@/lib/validations/utilisateur";
 
 export const PUT = route<{ id: string }>(
   async ({ req, id }) => {
-    const data = await req.json();
-    const updateData: Record<string, unknown> = {};
+    // Champs absents : inchangés ; mot de passe vide : conservé (lib/validations/utilisateur)
+    const { password, ...champs } = await lireCorps(req, utilisateurUpdateSchema);
+    const passwordHash = password ? await bcrypt.hash(password, 10) : undefined;
 
-    if (data.nom !== undefined) updateData.nom = data.nom || null;
-    if (data.role !== undefined) updateData.role = data.role;
-    if (data.roles !== undefined) updateData.roles = rolesValides(data.roles);
-    if (data.actif !== undefined) updateData.actif = Boolean(data.actif);
-    if (data.password) {
-      updateData.passwordHash = await bcrypt.hash(data.password, 10);
-    }
-
-    await db.utilisateur.update({ where: { id }, data: updateData });
+    await db.utilisateur.update({ where: { id }, data: { ...champs, passwordHash } });
     return NextResponse.json({ message: "Utilisateur mis à jour" });
   },
   { admin: true }

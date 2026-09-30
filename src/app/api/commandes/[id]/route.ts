@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireCorps, route } from "@/lib/api";
+import { commandeUpdateSchema } from "@/lib/validations/commande";
 import { Prisma } from "@prisma/client";
 import { recalculerCommandes } from "@/lib/finances";
 import { deleteFile, isConfigured } from "@/lib/storage";
@@ -24,19 +25,28 @@ export const GET = route<{ id: string }>(async ({ id }) => {
     ORDER BY date_changement DESC, id DESC
   `;
 
-  return NextResponse.json({ ...toPlain(rows[0]), historique });
+  // Traçabilité (11b) : commande d'origine d'une recommande et recommandes de cette commande
+  const origineId = rows[0].commande_origine_id as number | null;
+  const [commande_origine, recommandes] = await Promise.all([
+    origineId
+      ? db.commande.findUnique({ where: { id: origineId }, select: { id: true, numeroCommande: true } })
+      : null,
+    db.commande.findMany({
+      where: { commandeOrigineId: id },
+      select: { id: true, numeroCommande: true, dateCommande: true, statut: true },
+      orderBy: [{ dateCommande: "desc" }, { id: "desc" }],
+    }),
+  ]);
+
+  return NextResponse.json({ ...toPlain(rows[0]), historique, commande_origine, recommandes });
 });
 
 export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
   const existing = await db.commande.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
 
-  const data = await req.json();
-  if (data.nomFichier !== undefined && !String(data.nomFichier).trim()) {
-    return NextResponse.json({ error: "Le nom du fichier est obligatoire" }, { status: 400 });
-  }
-
-  const nb = (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v));
+  // Champs absents : inchangés ; corps invalide → 400 { error, fieldErrors } (lib/validations/commande)
+  const data = await lireCorps(req, commandeUpdateSchema);
 
   // Le statut n'avance que par les actions de la procédure (/actions)
   if (data.statut !== undefined && data.statut !== existing.statut) {
@@ -46,8 +56,7 @@ export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
     );
   }
 
-  const prixModifie =
-    data.prixChip7 !== undefined && Number(data.prixChip7 || 0) !== Number(existing.prixChip7);
+  const prixModifie = data.prixChip7 !== undefined && data.prixChip7 !== Number(existing.prixChip7);
 
   // Devis accepté : le montant vient du devis, toute modification passe par un avenant (§6.3)
   if (prixModifie) {
@@ -78,23 +87,21 @@ export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
   await db.commande.update({
     where: { id },
     data: {
-      clientId: data.clientId !== undefined ? data.clientId ?? null : undefined,
-      nomFichier: data.nomFichier !== undefined ? String(data.nomFichier).trim() : undefined,
-      dateCommande: data.dateCommande ? new Date(data.dateCommande) : undefined,
-      canalReception: data.canalReception !== undefined ? data.canalReception || null : undefined,
-      typeEntree: data.typeEntree ? String(data.typeEntree) : undefined,
-      avecFacture: data.avecFacture !== undefined ? Boolean(data.avecFacture) : undefined,
-      quantite: data.quantite !== undefined ? Math.max(1, Number(data.quantite) || 1) : undefined,
-      fichierRecu: data.fichierRecu !== undefined ? Boolean(data.fichierRecu) : undefined,
-      typeCarton: data.typeCarton !== undefined ? data.typeCarton || null : undefined,
-      typeMachine: data.typeMachine !== undefined ? data.typeMachine || null : undefined,
-      longueurMm: data.longueurMm !== undefined ? nb(data.longueurMm) : undefined,
-      largeurMm: data.largeurMm !== undefined ? nb(data.largeurMm) : undefined,
-      prixChip7:
-        data.prixChip7 !== undefined ? new Prisma.Decimal(Number(data.prixChip7 || 0)) : undefined,
-      observation: data.observation !== undefined ? data.observation || null : undefined,
-      delaiEnlevementJ:
-        data.delaiEnlevementJ !== undefined ? Number(data.delaiEnlevementJ || 0) : undefined,
+      clientId: data.clientId,
+      nomFichier: data.nomFichier,
+      dateCommande: data.dateCommande,
+      canalReception: data.canalReception,
+      typeEntree: data.typeEntree,
+      avecFacture: data.avecFacture,
+      quantite: data.quantite,
+      fichierRecu: data.fichierRecu,
+      typeCarton: data.typeCarton,
+      typeMachine: data.typeMachine,
+      longueurMm: data.longueurMm,
+      largeurMm: data.largeurMm,
+      prixChip7: data.prixChip7 !== undefined ? new Prisma.Decimal(data.prixChip7) : undefined,
+      observation: data.observation,
+      delaiEnlevementJ: data.delaiEnlevementJ,
     },
   });
 

@@ -4,6 +4,7 @@ import {
   GetObjectCommand,
   type GetObjectCommandInput,
   DeleteObjectCommand,
+  CopyObjectCommand,
   HeadBucketCommand,
   CreateBucketCommand,
 } from "@aws-sdk/client-s3";
@@ -108,6 +109,17 @@ export async function getFile(key: string): Promise<{
     ContentLength: res.ContentLength ?? 0,
     ContentType: res.ContentType ?? "application/octet-stream",
   };
+}
+
+/** Copie un objet dans le même bucket (côté serveur MinIO, sans transit par l'application). */
+export async function copyFile(sourceKey: string, destKey: string): Promise<string> {
+  if (!isConfigured()) throw new Error("STORAGE_NOT_CONFIGURED");
+  await ensureBucket();
+  const s3 = getClient();
+  // CopySource « bucket/clé » encodé segment par segment (noms avec espaces, accents…)
+  const source = [bucket, ...sourceKey.split("/")].map(encodeURIComponent).join("/");
+  await s3.send(new CopyObjectCommand({ Bucket: bucket, Key: destKey, CopySource: source }));
+  return destKey;
 }
 
 export async function deleteFile(key: string): Promise<void> {

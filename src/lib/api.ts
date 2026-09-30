@@ -33,8 +33,8 @@ export function jsonErreur(status: number, message: string, details?: Record<str
 }
 
 /**
- * Erreur zod → corps lisible : un message par champ (le premier), joints par « · ».
- * Même format que `formatZodError` (src/lib/validations/client.ts).
+ * Erreur zod → corps lisible : un message par champ (le premier), joints par « · »
+ * (un même message porté par plusieurs champs n'est écrit qu'une fois).
  */
 export function formatErreurZod(error: ZodError): { error: string; fieldErrors: Record<string, string> } {
   const fieldErrors: Record<string, string> = {};
@@ -43,7 +43,7 @@ export function formatErreurZod(error: ZodError): { error: string; fieldErrors: 
     if (!fieldErrors[key]) fieldErrors[key] = issue.message;
   }
   return {
-    error: Object.values(fieldErrors).join(" · ") || "Données invalides",
+    error: [...new Set(Object.values(fieldErrors))].join(" · ") || "Données invalides",
     fieldErrors,
   };
 }
@@ -81,6 +81,22 @@ export async function lireCorps(req: Request, schema?: ZodTypeAny): Promise<unkn
     throw new ErreurApi(400, "Corps de requête JSON invalide");
   }
   return schema ? schema.parse(corps) : corps;
+}
+
+/** Formulaire (multipart) de la requête ; 400 s'il est illisible (autre type de contenu, corps tronqué). */
+export async function lireFormulaire(req: Request): Promise<FormData> {
+  try {
+    return await req.formData();
+  } catch {
+    throw new ErreurApi(400, "Formulaire invalide : envoi de fichier (multipart/form-data) attendu");
+  }
+}
+
+/** Fichier d'un champ du formulaire ; 400 « Aucun fichier fourni » s'il manque ou si le champ est un texte. */
+export function lireFichier(formulaire: FormData, champ = "file"): File {
+  const valeur = formulaire.get(champ);
+  if (!valeur || typeof valeur === "string") throw new ErreurApi(400, "Aucun fichier fourni");
+  return valeur;
 }
 
 // ─────────────────────────── Enveloppe de route ───────────────────────────

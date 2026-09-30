@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireFichier, lireFormulaire, route } from "@/lib/api";
 import { uploadFile, isConfigured } from "@/lib/storage";
 import { estTypeFichier, TYPES_FICHIER } from "@/lib/fichiers";
+import { refusFichierDepose } from "@/lib/validations/fichier";
 import { ROLES } from "@/lib/workflow";
 
 // Lecture : tout utilisateur connecté. Dépôt : au moins un rôle métier (un administrateur passe toujours).
@@ -40,11 +41,11 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
     );
   }
 
-  const formData = await req.formData();
-  const file = formData.get("file") as File | null;
-  if (!file) {
-    return NextResponse.json({ error: "Aucun fichier fourni" }, { status: 400 });
-  }
+  // Formulaire illisible ou champ `file` absent / texte → 400 ; fichier vide refusé
+  const formData = await lireFormulaire(req);
+  const file = lireFichier(formData);
+  const refus = refusFichierDepose(file);
+  if (refus) return NextResponse.json({ error: refus }, { status: 400 });
   // Type du fichier (lib/fichiers) : AUTRE par défaut
   const type = String(formData.get("type") ?? "").trim() || "AUTRE";
   if (!estTypeFichier(type)) {

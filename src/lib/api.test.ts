@@ -6,7 +6,17 @@ vi.mock("./db", () => ({ db: {} }));
 vi.mock("next-auth", () => ({ getServerSession: vi.fn() }));
 
 import { getServerSession } from "next-auth";
-import { ErreurApi, formatErreurZod, lireCorps, lireId, refusAcces, reponseErreur, route } from "./api";
+import {
+  ErreurApi,
+  formatErreurZod,
+  lireCorps,
+  lireFichier,
+  lireFormulaire,
+  lireId,
+  refusAcces,
+  reponseErreur,
+  route,
+} from "./api";
 
 const sessionMock = vi.mocked(getServerSession);
 const connecte = (user: Record<string, unknown>) => sessionMock.mockResolvedValue({ user, expires: "" } as any);
@@ -72,6 +82,18 @@ describe("formatErreurZod", () => {
     ]);
     expect(formatErreurZod(err)).toEqual({ error: "m1 · racine", fieldErrors: { "a.0": "m1", _: "racine" } });
   });
+
+  it("n'écrit qu'une fois un message porté par plusieurs champs", () => {
+    const err = new z.ZodError([
+      { code: "custom", path: ["username"], message: "Identifiants requis" },
+      { code: "custom", path: ["password"], message: "Identifiants requis" },
+      { code: "custom", path: ["nom"], message: "Nom invalide" },
+    ]);
+    expect(formatErreurZod(err)).toEqual({
+      error: "Identifiants requis · Nom invalide",
+      fieldErrors: { username: "Identifiants requis", password: "Identifiants requis", nom: "Nom invalide" },
+    });
+  });
 });
 
 describe("lireCorps", () => {
@@ -90,6 +112,37 @@ describe("lireCorps", () => {
     const schema = z.object({ nom: z.string().trim() });
     expect(await lireCorps(requete('{"nom":"  A  "}'), schema)).toEqual({ nom: "A" });
     await expect(lireCorps(requete('{"nom":3}'), schema)).rejects.toBeInstanceOf(z.ZodError);
+  });
+});
+
+describe("lireFormulaire / lireFichier", () => {
+  const formulaire = (champs: Record<string, string | Blob>) => {
+    const f = new FormData();
+    for (const [cle, v] of Object.entries(champs)) f.append(cle, v);
+    return new Request("http://localhost/api/test", { method: "POST", body: f });
+  };
+
+  it("lit le fichier du champ demandé", async () => {
+    const f = await lireFormulaire(formulaire({ file: new File(["abc"], "trace.dxf"), type: "TRACE_CLIENT" }));
+    expect(f.get("type")).toBe("TRACE_CLIENT");
+    const fichier = lireFichier(f);
+    expect(fichier.name).toBe("trace.dxf");
+    expect(fichier.size).toBe(3);
+  });
+
+  it("champ absent ou texte → ErreurApi 400 « Aucun fichier fourni »", async () => {
+    const cas: Record<string, string | Blob>[] = [{}, { file: "pas un fichier" }, { autre: new File(["abc"], "a.txt") }];
+    for (const champs of cas) {
+      const f = await lireFormulaire(formulaire(champs));
+      expect(() => lireFichier(f)).toThrowError(expect.objectContaining({ status: 400, message: "Aucun fichier fourni" }));
+    }
+  });
+
+  it("corps qui n'est pas un formulaire → ErreurApi 400", async () => {
+    await expect(lireFormulaire(requete('{"file":"x"}'))).rejects.toMatchObject({
+      status: 400,
+      message: "Formulaire invalide : envoi de fichier (multipart/form-data) attendu",
+    });
   });
 });
 

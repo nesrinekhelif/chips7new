@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireCorps, route } from "@/lib/api";
+import { articleCreationSchema } from "@/lib/validations/article";
 import { Prisma } from "@prisma/client";
 
 export const GET = route(async () => {
@@ -22,28 +23,29 @@ export const GET = route(async () => {
 });
 
 export const POST = route(async ({ req, session }) => {
-  const data = await req.json();
+  // Valeurs par défaut et conversions : lib/validations/article
+  const data = await lireCorps(req, articleCreationSchema);
 
   const article = await db.article.create({
     data: {
       designation: data.designation,
-      typeCalcul: data.typeCalcul || "surface",
-      prixUnitaire: new Prisma.Decimal(Number(data.prixUnitaire ?? 0)),
-      actif: data.actif !== false,
-      suiviStock: Boolean(data.suiviStock ?? false),
-      quantiteDisponible: Number(data.quantiteDisponible ?? 0),
-      seuilAlerte: data.seuilAlerte ? Number(data.seuilAlerte) : null,
+      typeCalcul: data.typeCalcul,
+      prixUnitaire: new Prisma.Decimal(data.prixUnitaire),
+      actif: data.actif,
+      suiviStock: data.suiviStock,
+      quantiteDisponible: data.quantiteDisponible,
+      seuilAlerte: data.seuilAlerte,
     },
   });
 
   // Create initial stock movement if quantity > 0
-  if (data.quantiteDisponible && Number(data.quantiteDisponible) > 0) {
+  if (data.quantiteDisponible > 0) {
     await db.articleMouvement.create({
       data: {
         articleId: article.id,
         typeMouvement: "entree",
-        quantite: Number(data.quantiteDisponible),
-        stockApres: Number(data.quantiteDisponible),
+        quantite: data.quantiteDisponible,
+        stockApres: data.quantiteDisponible,
         motif: "Stock initial",
         utilisateur: session.user?.name || undefined,
       },

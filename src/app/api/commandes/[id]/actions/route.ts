@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { route } from "@/lib/api";
+import { lireCorps, route } from "@/lib/api";
 import { DEVIS } from "@/lib/devis";
 import { creerNouvelleVersion } from "@/lib/devis-serveur";
 import { appliquerTentative, emettreDocuments } from "@/lib/documents-serveur";
 import { chargerDossier } from "@/lib/dossier";
 import { annulerFacture, emettreFacture } from "@/lib/factures-serveur";
 import { recalculerCommandes } from "@/lib/finances";
+import { actionSchema } from "@/lib/validations/commande";
 import {
   actionsDisponibles,
   etapeCourante,
@@ -46,10 +47,11 @@ export const GET = route<{ id: string }>(async ({ id, droits }) => {
 });
 
 export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
-  const body = await req.json().catch(() => ({}));
-  const action = getAction(String(body.action ?? ""));
+  // Forme du corps (lib/validations/commande) ; les contrôles métier restent dans verifier()
+  const corps = await lireCorps(req, actionSchema);
+  const action = getAction(corps.action);
   if (!action) return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
-  const saisie: Saisie = body.saisie && typeof body.saisie === "object" ? body.saisie : {};
+  const saisie: Saisie = corps.saisie;
 
   const charge = await chargerDossier(id);
   if (!charge) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });

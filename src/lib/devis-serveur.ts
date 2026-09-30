@@ -3,7 +3,7 @@ import { db } from "./db";
 import { DEVIS, devisModifiable, echeances, estDevisCourant, numeroDevis } from "./devis";
 import { getParametres } from "./parametres";
 
-// Devis côté serveur : lecture au format API (DevisDTO), nouvelle version (négociation, avenant).
+// Devis côté serveur : lecture au format API (versDevisDTO), nouvelle version (négociation, avenant).
 
 /** Filtre Prisma du devis courant (cf. estDevisCourant) : à trier par version décroissante. */
 export const whereDevisCourant = {
@@ -36,8 +36,6 @@ export function versDevisDTO(d: DevisAvecLignes) {
     modifiable: devisModifiable(d.statut),
   };
 }
-
-export type DevisDTO = ReturnType<typeof versDevisDTO>;
 
 /** Réponse de GET / PUT /api/commandes/[id]/devis : versions, devis courant, paramètres, échéances. */
 export async function devisDeLaCommande(commandeId: number) {
