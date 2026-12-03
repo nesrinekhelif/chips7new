@@ -5,6 +5,7 @@ import {
   STATUTS,
   STATUTS_DUS,
   actionsDisponibles,
+  auStadeDevis,
   etapeCourante,
   getAction,
   peutAgir,
@@ -64,6 +65,22 @@ function appliquer(d: Dossier, id: string, s: Saisie = {}): Dossier {
 /** Dossier « Reçue » avec un devis brouillon prêt à soumettre. */
 const avecDevis = (p: Partial<Dossier> = {}) =>
   dossier({ devisStatut: DEVIS.BROUILLON, devisMontant: 3500, devisNbLignes: 2, devisDelaiProductionJ: 5, ...p });
+
+describe("auStadeDevis — un dossier devient commande à l'acceptation", () => {
+  it("reçu ou devis envoyé : devis", () => {
+    expect(auStadeDevis({ statut: STATUTS.RECUE })).toBe(true);
+    expect(auStadeDevis({ statut: STATUTS.DEVIS_ENVOYE })).toBe(true);
+  });
+  it("confirmé et au-delà : commande", () => {
+    expect(auStadeDevis({ statut: STATUTS.CONFIRMEE, dateConfirmation: T })).toBe(false);
+    expect(auStadeDevis({ statut: STATUTS.CLOTUREE, dateConfirmation: T })).toBe(false);
+  });
+  it("annulé : devis refusé avant confirmation, commande après ; une annulée importée reste commande", () => {
+    expect(auStadeDevis({ statut: STATUTS.ANNULEE, dateConfirmation: null })).toBe(true);
+    expect(auStadeDevis({ statut: STATUTS.ANNULEE, dateConfirmation: T })).toBe(false);
+    expect(auStadeDevis({ statut: STATUTS.ANNULEE, dateConfirmation: null, origine: "IMPORT" })).toBe(false);
+  });
+});
 
 describe("définition des actions", () => {
   it("chaque action a des identifiants uniques et au moins un rôle", () => {
@@ -277,6 +294,18 @@ describe("devis", () => {
     expect(appliquer(d, "ajuster_devis", { motif: "Coefficient" }).devisStatut).toBe(DEVIS.BROUILLON);
   });
 
+  it("devis validé non envoyé : modifiable (retour en brouillon, validation effacée)", () => {
+    const d = avecDevis({ devisStatut: DEVIS.VALIDE, devisValideLe: T });
+    expect(actionsDisponibles(d).map((a) => a.id)).toContain("modifier_devis");
+    expect(actionsDisponibles(avecDevis()).map((a) => a.id)).not.toContain("modifier_devis");
+    const a = action("modifier_devis");
+    expect(peutAgir(a, ["administration"], false)).toBe(true);
+    expect(verifier(a, d, {}).ok).toBe(false);
+    const apres = appliquer(d, "modifier_devis", { motif: "Quantité" });
+    expect(apres.devisStatut).toBe(DEVIS.BROUILLON);
+    expect(apres.devisValideLe).toBeNull();
+  });
+
   it("validation : le montant et le délai viennent du devis, plus de saisie", () => {
     const a = action("valider_devis");
     expect(a.champs ?? []).toHaveLength(0);
@@ -364,6 +393,21 @@ describe("rôles (RACI)", () => {
   it("plusieurs rôles se cumulent, l'administrateur peut tout", () => {
     expect(peutAgir(action("cloturer"), ["administration", "finance"], false)).toBe(true);
     expect(peutAgir(action("lancer_production"), [], true)).toBe(true);
+  });
+});
+
+describe("deplacer — pipeline sans contrainte", () => {
+  const a = () => action("deplacer");
+  it("tous les rôles, aucune condition : n'importe quelle colonne, en avant comme en arrière", () => {
+    expect(peutAgir(a(), ["atelier"], false)).toBe(true);
+    const d = dossier({ statut: STATUTS.CONFIRMEE, reste: 5000 });
+    expect(verifier(a(), d, { statut: STATUTS.CLOTUREE }).ok).toBe(true);
+    expect(statutCible(a(), { statut: STATUTS.CLOTUREE })).toBe(STATUTS.CLOTUREE);
+    expect(verifier(a(), dossier({ statut: STATUTS.LIVREE }), { statut: STATUTS.CONFIRMEE }).ok).toBe(true);
+  });
+  it("hors pipeline : ni vers un statut de devis, ni depuis un devis", () => {
+    expect(verifier(a(), dossier({ statut: STATUTS.CONFIRMEE }), { statut: STATUTS.RECUE }).ok).toBe(false);
+    expect(verifier(a(), dossier({ statut: STATUTS.RECUE }), { statut: STATUTS.CONFIRMEE }).ok).toBe(false);
   });
 });
 
@@ -594,20 +638,25 @@ describe("lot 5 — facture", () => {
     docActifs: { BL: "BL 01545/26" },
   });
 
-  it("émission : avec facture seulement, BL actif, devis = commande, aucune facture active", () => {
+  it("émission : commande soldée, devis = commande, aucune facture active (avec ou sans facture)", () => {
     const a = action("emettre_facture");
+    const soldee = { ...pret, reste: 0 };
     expect(a.facture).toBe("emettre");
     expect(a.vers).toBeUndefined();
     expect(a.roles).toEqual(["finance", "gerant"]);
-    expect(verifier(a, pret, {}).ok).toBe(true);
-    expect(actionsDisponibles({ ...pret, avecFacture: false }).map((x) => x.id)).not.toContain("emettre_facture");
-    expect(actionsDisponibles({ ...pret, factureNumero: "FAC 00001/26" }).map((x) => x.id)).not.toContain("emettre_facture");
-    expect(verifier(a, { ...pret, docActifs: {} }, {}).erreurs.join()).toContain("BL actif");
-    const ecart = verifier(a, { ...pret, prix: 12000 }, {});
+    expect(verifier(a, soldee, {}).ok).toBe(true);
+    // Proposée seulement une fois la commande soldée
+    expect(actionsDisponibles(pret).map((x) => x.id)).not.toContain("emettre_facture");
+    expect(actionsDisponibles(soldee).map((x) => x.id)).toContain("emettre_facture");
+    expect(actionsDisponibles({ ...soldee, avecFacture: false }).map((x) => x.id)).toContain("emettre_facture");
+    expect(actionsDisponibles({ ...soldee, statut: STATUTS.CLOTUREE }).map((x) => x.id)).toContain("emettre_facture");
+    expect(actionsDisponibles({ ...soldee, factureNumero: "FAC 00001/26" }).map((x) => x.id)).not.toContain("emettre_facture");
+    expect(verifier(a, pret, {}).erreurs.join()).toContain("Commande soldée");
+    const ecart = verifier(a, { ...soldee, prix: 12000 }, {});
     expect(ecart.ok).toBe(false);
     expect(ecart.erreurs.join()).toContain("avenant requis");
-    expect(verifier(a, { ...pret, statut: STATUTS.PRETE_LIVRAISON }, {}).ok).toBe(false);
-    expect(a.effets?.(pret, {}, ctx) ?? {}).toEqual({});
+    expect(verifier(a, { ...soldee, statut: STATUTS.PRETE_LIVRAISON }, {}).ok).toBe(false);
+    expect(a.effets?.(soldee, {}, ctx) ?? {}).toEqual({});
   });
 
   it("annulation : gérant, motif, facture active, commande non clôturée", () => {
@@ -627,10 +676,9 @@ describe("lot 5 — facture", () => {
     expect(verifier(action("annuler"), pret, { motif: "x" }).ok).toBe(true);
   });
 
-  it("clôture : facture émise et rapprochement sans écart (sauf import)", () => {
+  it("clôture : facture non exigée, mais rapprochement sans écart si elle existe (sauf import)", () => {
     const livree = { ...pret, statut: STATUTS.LIVREE, blSigneLe: T, fichiers: { TRACE_CLIENT: 1 }, reste: 0 };
-    const sansFacture = verifier(action("cloturer"), livree, {});
-    expect(sansFacture.erreurs.join()).toContain("Facture émise");
+    expect(verifier(action("cloturer"), livree, {}).erreurs.join()).not.toContain("Facture");
     const facturee = { ...livree, factureNumero: "FAC 00001/26", factureMontantTtc: 11900 };
     expect(verifier(action("cloturer"), facturee, {}).ok).toBe(true);
     // Facture d'un autre montant : écart
@@ -642,13 +690,14 @@ describe("lot 5 — facture", () => {
     expect(verifier(action("cloturer"), { ...livree, origine: "IMPORT", factureMontantTtc: 1 }, {}).ok).toBe(true);
   });
 
-  it("parcours avec facture : BL, facture, livraison, encaissement, clôture", () => {
+  it("parcours avec facture : BL, livraison, encaissement, facture, clôture", () => {
     let d: Dossier = { ...pret, modeReception: "RETRAIT" };
-    d = appliquer(d, "emettre_facture");
-    d = { ...d, factureNumero: "FAC 00001/26", factureMontantTtc: 11900, fichiers: { TRACE_CLIENT: 1, BL_SIGNE: 1 } };
+    d = { ...d, fichiers: { TRACE_CLIENT: 1, BL_SIGNE: 1 } };
     d = appliquer(d, "remettre_client", { recuPar: "M. Client", identiteVerifiee: true });
     expect(verifier(action("cloturer"), d, {}).ok).toBe(false);
     d = { ...d, reste: 0 };
+    d = appliquer(d, "emettre_facture");
+    d = { ...d, factureNumero: "FAC 00001/26", factureMontantTtc: 11900 };
     d = appliquer(d, "cloturer");
     expect(d.statut).toBe(STATUTS.CLOTUREE);
   });

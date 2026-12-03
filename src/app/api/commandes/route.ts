@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { authOptions, droits } from "@/lib/auth";
 import { jsonErreur, refusAcces } from "@/lib/api";
@@ -56,6 +56,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: messageManquants(manquants), manquants }, { status: 400 });
   }
 
+  // Toute commande a un client (champsManquants l'a contrôlé) : il doit exister
+  const clientId = Number(data.clientId);
+  if (!(await db.client.findUnique({ where: { id: clientId }, select: { id: true } }))) {
+    return NextResponse.json({ error: "Client introuvable" }, { status: 400 });
+  }
+
   const prixChip7 = Number(data.prixChip7 ?? 0);
   // Versement reçu avec la commande (choix Oui / Non obligatoire, montant et client contrôlés ci-dessus)
   const verse = data.versement === true ? Math.round(Number(data.verse) * 100) / 100 : 0;
@@ -72,7 +78,7 @@ export async function POST(req: NextRequest) {
   // Code commande (01545/26) attribué dans la même transaction que la création (non consommé en cas d'échec)
   const commande = await db.$transaction(async (tx) => tx.commande.create({
     data: {
-      clientId: data.clientId ?? null,
+      clientId,
       numeroCommande: await prochainNumero("CMD", tx),
       nomFichier: String(data.nomFichier).trim(),
       dateCommande: new Date(data.dateCommande || new Date()),
@@ -112,7 +118,7 @@ export async function POST(req: NextRequest) {
   let avertissement: string | null = null;
   if (verse > 0) {
     try {
-      const versementId = await enregistrer(Number(data.clientId), verse, {
+      const versementId = await enregistrer(clientId, verse, {
         source: "saisie",
         mode: modeVersement,
         saisiPar: session.user?.name || undefined,

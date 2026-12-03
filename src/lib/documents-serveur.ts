@@ -16,7 +16,7 @@ import type { ActionDef, Contexte, DemandeDocument, Saisie } from "./workflow";
 // écriture dans la transaction des actions (route actions) et lecture au format API.
 
 /** Commande + compléments lus pour construire un instantané (après application des effets). */
-async function sourceDocument(tx: Prisma.TransactionClient, commandeId: number) {
+export async function sourceDocument(tx: Prisma.TransactionClient, commandeId: number) {
   const c = await tx.commande.findUniqueOrThrow({
     where: { id: commandeId },
     include: {

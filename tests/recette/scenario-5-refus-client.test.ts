@@ -6,6 +6,7 @@ import {
   agir,
   avancer,
   code,
+  codeCommande,
   commandeAuJalon,
   creances,
   creerClient,
@@ -31,7 +32,7 @@ import {
 describe("Scénario 5 — refus du client", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
   const MONTANT = 50000; // sans facture : HT
 
   beforeAll(async () => {
@@ -45,7 +46,7 @@ describe("Scénario 5 — refus du client", () => {
     expect(e.statut).toBe("Devis envoyé");
     expect(e.etape).toBe(4);
     expect(e.ids).toEqual(expect.arrayContaining(["confirmer", "negocier", "refuser"]));
-    expect((await lireDevis(id)).courant).toMatchObject({ numeroDevis: `DEV ${CODE}`, statut: "Envoyé", montant: MONTANT, tauxTva: 0 });
+    expect((await lireDevis(id)).courant).toMatchObject({ numeroDevis: `D${CODE.slice(1)}`, statut: "Envoyé", montant: MONTANT, tauxTva: 0 });
     expect((await lireFinance(id)).statutFinancier).toBe("En attente de confirmation");
     expect((await financesClient(clientId)).solde.totalFacture).toBe(0);
   });
@@ -110,7 +111,7 @@ describe("Scénario 5 — refus du client", () => {
 
   it("contraste : une commande confirmée du même client est due", async () => {
     const confirmee = await commandeAuJalon(clientId, "confirmee", { avecFacture: false });
-    expect(confirmee.numero).toBe(code(2));
+    expect(confirmee.numero).toBe(codeCommande(2));
     expect((await lireFinance(confirmee.id)).statutFinancier).toBe("En attente de règlement");
 
     const lignes = await creances();
@@ -118,9 +119,9 @@ describe("Scénario 5 — refus du client", () => {
     expect(lignes[0]).toMatchObject({ id: clientId, facture: MONTANT, balance: MONTANT, nbOuvertes: 1 });
     const client = await financesClient(clientId);
     expect(client.solde.balance).toBe(MONTANT);
-    expect(client.commandesOuvertes.map((o: { numeroCommande: string }) => o.numeroCommande)).toEqual([code(2)]);
+    expect(client.commandesOuvertes.map((o: { numeroCommande: string }) => o.numeroCommande)).toEqual([codeCommande(2)]);
     const tableau = await tableauFinance();
-    expect(tableau.lignes.map((l: { numeroCommande: string }) => l.numeroCommande)).toEqual([code(2)]);
+    expect(tableau.lignes.map((l: { numeroCommande: string }) => l.numeroCommande)).toEqual([codeCommande(2)]);
   });
 
   it("refus d'une commande qui avait reçu un versement : il redevient un crédit utilisable", async () => {

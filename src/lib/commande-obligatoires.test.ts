@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { champsManquants, messageManquants } from "./commande-obligatoires";
 
 const complet = {
+  clientId: 4,
   nomFichier: "FORME-123",
   dateCommande: "2026-09-29",
   canalReception: "WhatsApp",
@@ -19,6 +20,7 @@ describe("champsManquants", () => {
 
   it("liste tous les champs vides, dans l'ordre du formulaire", () => {
     expect(champsManquants({})).toEqual([
+      "clientId",
       "nomFichier",
       "dateCommande",
       "canalReception",
@@ -60,23 +62,37 @@ describe("versement à la création", () => {
     }
   });
 
-  it("sans versement, ni client ni montant ne sont exigés", () => {
-    expect(champsManquants({ ...complet, versement: false, clientId: null, verse: "" })).toEqual([]);
+  it("sans versement, le montant n'est pas exigé", () => {
+    expect(champsManquants({ ...complet, versement: false, verse: "" })).toEqual([]);
   });
 
-  it("avec versement, exige un montant positif et un client", () => {
+  it("avec versement, exige un montant positif", () => {
     expect(champsManquants({ ...complet, versement: true, clientId: 4, verse: "15000" })).toEqual([]);
     expect(champsManquants({ ...complet, versement: true, clientId: 4, verse: 2500.5 })).toEqual([]);
     for (const v of ["", null, 0, -100, "abc"]) {
       expect(champsManquants({ ...complet, versement: true, clientId: 4, verse: v })).toEqual(["verse"]);
     }
-    expect(champsManquants({ ...complet, versement: true, clientId: null, verse: 1000 })).toEqual(["clientId"]);
+  });
+});
+
+describe("client", () => {
+  it("est obligatoire, avec ou sans versement", () => {
+    for (const versement of [true, false]) {
+      for (const v of [null, undefined, "", 0, -3, 1.5, "abc"]) {
+        expect(champsManquants({ ...complet, versement, verse: 1000, clientId: v })).toEqual(["clientId"]);
+      }
+    }
+  });
+
+  it("accepte un identifiant saisi comme texte", () => {
+    expect(champsManquants({ ...complet, clientId: "12" })).toEqual([]);
   });
 });
 
 describe("messageManquants", () => {
   it("accorde le message au nombre de champs", () => {
     expect(messageManquants(["dateCommande"])).toBe("Champ obligatoire : Date");
+    expect(messageManquants(["clientId"])).toBe("Champ obligatoire : Client");
     expect(messageManquants(["typeMachine", "effetMiroir"])).toBe("Champs obligatoires : Type machine, Effet miroir");
   });
 });

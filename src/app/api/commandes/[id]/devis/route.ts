@@ -6,6 +6,7 @@ import { ErreurApi, lireCorps, route } from "@/lib/api";
 import { DEVIS, calculerDevis, devisModifiable, estAvenantEnCours, numeroDevis, totalLigne } from "@/lib/devis";
 import { devisDeLaCommande, whereDevisCourant } from "@/lib/devis-serveur";
 import { getParametres } from "@/lib/parametres";
+import { prixCompose } from "@/lib/articles-composes";
 import { STATUTS } from "@/lib/workflow";
 
 // Devis d'une commande : lecture des versions, enregistrement du brouillon
@@ -15,13 +16,27 @@ import { STATUTS } from "@/lib/workflow";
 /** "" → null : champ de formulaire vidé. */
 const vide = (v: unknown) => (v === "" ? null : v);
 
-const schemaLigne = z.object({
+const schemaComposant = z.object({
   articleId: z.preprocess(vide, z.coerce.number().int().positive().nullable().optional()),
-  designation: z.string().trim().min(1, "Désignation obligatoire"),
+  designation: z.string().trim().min(1, "Désignation de composant obligatoire"),
   typeCalcul: z.string().trim().min(1, "Type de calcul obligatoire"),
-  quantite: z.coerce.number().finite().min(0, "Quantité invalide"),
-  prixUnitaire: z.coerce.number().finite().min(0, "Prix unitaire invalide"),
+  quantite: z.coerce.number().finite().min(0, "Quantité de composant invalide"),
+  prixUnitaire: z.coerce.number().finite().min(0, "Prix de composant invalide"),
 });
+
+const schemaLigne = z
+  .object({
+    articleId: z.preprocess(vide, z.coerce.number().int().positive().nullable().optional()),
+    designation: z.string().trim().min(1, "Désignation obligatoire"),
+    typeCalcul: z.string().trim().min(1, "Type de calcul obligatoire"),
+    quantite: z.coerce.number().finite().min(0, "Quantité invalide"),
+    prixUnitaire: z.coerce.number().finite().min(0, "Prix unitaire invalide"),
+    // Article composé : détail interne ; le prix unitaire de la ligne en est la somme
+    composants: z.array(schemaComposant).optional(),
+  })
+  .transform((l) =>
+    l.composants && l.composants.length > 0 ? { ...l, prixUnitaire: prixCompose(l.composants) } : { ...l, composants: [] }
+  );
 
 const schemaDevis = z.object({
   lignes: z.array(schemaLigne),
@@ -40,7 +55,7 @@ export const GET = route<{ id: string }>(async ({ id }) => {
 });
 
 export const PUT = route<{ id: string }>(
-  async ({ req, id }) => {
+  async ({ req, id, droits }) => {
     const corps = await lireCorps(req, schemaDevis);
 
     const commande = await db.commande.findUnique({
@@ -61,7 +76,10 @@ export const PUT = route<{ id: string }>(
         if (commande.statut !== STATUTS.RECUE && !avenant) {
           throw new ErreurApi(409, `Devis non modifiable : la commande est au statut « ${commande.statut} »`);
         }
-        if (courant && !devisModifiable(courant.statut)) {
+        // Le gérant corrige directement un devis soumis pendant sa vérification (puis le valide)
+        const verificationGerant =
+          courant?.statut === DEVIS.SOUMIS && (droits.estAdmin || droits.roles.includes("gerant"));
+        if (courant && !devisModifiable(courant.statut) && !verificationGerant) {
           throw new ErreurApi(409, `Devis non modifiable : il est au statut « ${courant.statut} »`);
         }
 
@@ -95,14 +113,23 @@ export const PUT = route<{ id: string }>(
           quantite: l.quantite,
           prixUnitaire: new Prisma.Decimal(l.prixUnitaire),
           totalLigne: new Prisma.Decimal(totalLigne(l.quantite, l.prixUnitaire)),
+          composants: {
+            create: (l.composants ?? []).map((c) => ({
+              articleId: c.articleId ?? null,
+              designation: c.designation,
+              typeCalcul: c.typeCalcul,
+              quantite: c.quantite,
+              prixUnitaire: new Prisma.Decimal(c.prixUnitaire),
+              totalLigne: new Prisma.Decimal(totalLigne(c.quantite, c.prixUnitaire)),
+            })),
+          },
         }));
 
         if (courant) {
           await tx.devis.update({ where: { id: courant.id }, data: donnees });
+          // Les composants des lignes partent en cascade
           await tx.devisLigne.deleteMany({ where: { devisId: courant.id } });
-          if (lignes.length > 0) {
-            await tx.devisLigne.createMany({ data: lignes.map((l) => ({ ...l, devisId: courant.id })) });
-          }
+          for (const l of lignes) await tx.devisLigne.create({ data: { ...l, devisId: courant.id } });
           return;
         }
 

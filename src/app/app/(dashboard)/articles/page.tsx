@@ -1,57 +1,46 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import {
   Card, CardContent, CardHeader, CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from "@/components/ui/dialog";
-import { Plus, Search, AlertTriangle, Pencil, Package } from "lucide-react";
+import { Plus, Search, AlertTriangle, Pencil, Package, Layers, Activity } from "lucide-react";
 import { formatDA, formatNumber } from "@/lib/utils";
+import type { Article } from "@/components/articles/article-form";
 import { useToast } from "@/components/ui/toast";
 
-interface Article {
-  id: number;
-  designation: string;
-  type_calcul: string;
-  prix_unitaire: number;
-  actif: boolean;
-  suivi_stock: boolean;
-  quantite_disponible: number;
-  seuil_alerte: number | null;
-  nbDevis: number;
-}
 
 const TYPE_CALCUL_LABELS: Record<string, string> = {
   surface: "Surface (m2)",
   surface_mm: "Surface (mm2)",
   lineaire: "Lineaire (m)",
   lineaire_mm: "Lineaire (mm)",
+  forfait: "Forfait / unite",
 };
 
 export default function ArticlesPage() {
   const [articles, setArticles] = useState<Article[]>([]);
   const [search, setSearch] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
-  const [editing, setEditing] = useState<Article | null>(null);
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await fetch("/api/articles");
-    const data = await res.json();
+    const res = await fetch("/api/articles").catch(() => null);
+    const data = res ? await res.json().catch(() => null) : null;
+    if (!res?.ok) {
+      toast({ title: "Articles indisponibles", description: data?.error || "Erreur du serveur", variant: "error" });
+    }
     setArticles(Array.isArray(data) ? data : []);
     setLoading(false);
-  }, []);
+  }, [toast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -60,25 +49,6 @@ export default function ArticlesPage() {
   );
 
   const alertes = articles.filter(a => a.suivi_stock && a.seuil_alerte && a.quantite_disponible <= a.seuil_alerte);
-
-  async function handleSave(data: any) {
-    const url = editing ? `/api/articles/${editing.id}` : "/api/articles";
-    const method = editing ? "PUT" : "POST";
-    const res = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    const result = await res.json();
-    if (!res.ok) {
-      toast({ title: "Erreur", description: result.error, variant: "error" });
-      return;
-    }
-    toast({ title: editing ? "Article mis a jour" : "Article cree", variant: "success" });
-    setShowCreate(false);
-    setEditing(null);
-    load();
-  }
 
   return (
     <div className="space-y-6">
@@ -89,10 +59,14 @@ export default function ArticlesPage() {
             {articles.length} article(s) - {articles.filter(a => a.actif).length} actif(s)
           </p>
         </div>
-        <Button onClick={() => setShowCreate(true)}>
-          <Plus className="h-4 w-4" />
-          Nouvel article
-        </Button>
+        <div className="flex gap-2">
+          <Button asChild>
+            <Link href="/app/articles/nouveau">
+              <Plus className="h-4 w-4" />
+              Nouvel article
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {alertes.length > 0 && (
@@ -153,9 +127,19 @@ export default function ArticlesPage() {
                     <TableRow key={a.id}>
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
-                          <Package className="h-4 w-4 text-muted-foreground" />
+                          {a.compose ? (
+                            <Layers className="h-4 w-4 text-primary" />
+                          ) : (
+                            <Package className="h-4 w-4 text-muted-foreground" />
+                          )}
                           {a.designation}
+                          {a.compose && <Badge className="text-[10px]">Composé</Badge>}
                         </div>
+                        {a.compose && a.composants.length > 0 && (
+                          <p className="mt-0.5 pl-6 text-xs text-muted-foreground">
+                            {a.composants.map((c) => (c.quantite > 0 ? `${formatNumber(c.quantite)} × ${c.designation}` : c.designation)).join(" + ")}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {TYPE_CALCUL_LABELS[a.type_calcul] || a.type_calcul}
@@ -184,8 +168,15 @@ export default function ArticlesPage() {
                       <TableCell className="text-right text-xs text-muted-foreground">{a.nbDevis || 0}</TableCell>
                       <TableCell>
                         <div className="flex justify-center">
-                          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditing(a)}>
-                            <Pencil className="h-3.5 w-3.5" />
+                          <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
+                            <Link href={`/app/articles/${a.id}/consommations`} title="Consommations">
+                              <Activity className="h-3.5 w-3.5" />
+                            </Link>
+                          </Button>
+                          <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
+                            <Link href={`/app/articles/${a.id}`} title="Modifier">
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Link>
                           </Button>
                         </div>
                       </TableCell>
@@ -198,100 +189,6 @@ export default function ArticlesPage() {
         </CardContent>
       </Card>
 
-      <ArticleDialog
-        open={showCreate || !!editing}
-        article={editing}
-        onClose={() => { setShowCreate(false); setEditing(null); }}
-        onSave={handleSave}
-      />
     </div>
-  );
-}
-
-function ArticleDialog({ open, article, onClose, onSave }: {
-  open: boolean;
-  article: Article | null;
-  onClose: () => void;
-  onSave: (data: any) => void;
-}) {
-  const [form, setForm] = useState<any>({});
-  useEffect(() => {
-    setForm(article ? {
-      designation: article.designation,
-      typeCalcul: article.type_calcul,
-      prixUnitaire: article.prix_unitaire,
-      actif: article.actif,
-      suiviStock: article.suivi_stock,
-      quantiteDisponible: article.quantite_disponible,
-      seuilAlerte: article.seuil_alerte || "",
-    } : {
-      typeCalcul: "surface",
-      actif: true,
-      suiviStock: false,
-      quantiteDisponible: 0,
-    });
-  }, [article, open]);
-
-  const update = (k: string, v: any) => setForm({ ...form, [k]: v });
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{article ? "Modifier l'article" : "Nouvel article"}</DialogTitle>
-        </DialogHeader>
-        <div className="grid gap-4 py-2">
-          <div className="space-y-2">
-            <Label>Designation *</Label>
-            <Input value={form.designation || ""} onChange={(e) => update("designation", e.target.value)} />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Type de calcul</Label>
-              <select
-                value={form.typeCalcul || "surface"}
-                onChange={(e) => update("typeCalcul", e.target.value)}
-                className="flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm"
-              >
-                <option value="surface">Surface (m2)</option>
-                <option value="surface_mm">Surface (mm2)</option>
-                <option value="lineaire">Lineaire (m)</option>
-                <option value="lineaire_mm">Lineaire (mm)</option>
-              </select>
-            </div>
-            <div className="space-y-2">
-              <Label>Prix unitaire (DA)</Label>
-              <Input type="number" step="0.01" value={form.prixUnitaire || ""} onChange={(e) => update("prixUnitaire", Number(e.target.value))} />
-            </div>
-          </div>
-          <div className="rounded-md border p-3 space-y-3">
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="checkbox" checked={form.suiviStock || false} onChange={(e) => update("suiviStock", e.target.checked)} className="h-4 w-4 rounded" />
-              Suivi de stock active
-            </label>
-            {form.suiviStock && (
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Quantite disponible</Label>
-                  <Input type="number" step="0.01" value={form.quantiteDisponible || 0} onChange={(e) => update("quantiteDisponible", Number(e.target.value))} />
-                </div>
-                <div className="space-y-2">
-                  <Label>Seuil d'alerte</Label>
-                  <Input type="number" step="0.01" value={form.seuilAlerte || ""} onChange={(e) => update("seuilAlerte", e.target.value ? Number(e.target.value) : null)} />
-                </div>
-              </div>
-            )}
-          </div>
-          <label className="flex items-center gap-2 text-sm cursor-pointer">
-            <input type="checkbox" checked={form.actif ?? true} onChange={(e) => update("actif", e.target.checked)} className="h-4 w-4 rounded" />
-            Article actif
-          </label>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Annuler</Button>
-          <Button onClick={() => onSave(form)}>{article ? "Mettre a jour" : "Creer"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

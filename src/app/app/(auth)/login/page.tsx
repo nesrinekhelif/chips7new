@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { signIn } from "next-auth/react";
+import { getSession, signIn } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Lock, User, AlertCircle } from "lucide-react";
@@ -29,7 +29,14 @@ function LoginForm() {
 
   // Uniquement une page de l'application (évite une redirection vers un site externe)
   const demande = params.get("callbackUrl") || "";
-  const callbackUrl = demande.startsWith("/app") ? demande : "/app";
+  const pageDemandee = demande.startsWith("/app/") ? demande : null;
+
+  /** Sans page demandée : tableau de bord pour le gérant et l'administrateur, « Ma file » pour les autres rôles. */
+  async function pageAccueil() {
+    const user = ((await getSession())?.user ?? {}) as { role?: string; roles?: string[] };
+    const roles = Array.isArray(user.roles) ? user.roles : [];
+    return user.role === "admin" || roles.includes("gerant") || roles.length === 0 ? "/app" : "/app/file";
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -46,7 +53,7 @@ function LoginForm() {
       setError("Identifiants invalides ou compte désactivé.");
       setLoading(false);
     } else if (res?.ok) {
-      router.push(callbackUrl);
+      router.push(pageDemandee ?? (await pageAccueil()));
       router.refresh();
     }
   }

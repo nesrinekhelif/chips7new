@@ -38,7 +38,7 @@ export function Header() {
                   {session?.user?.name || "Utilisateur"}
                 </p>
                 <p className="text-xs text-muted-foreground capitalize">
-                  {(session?.user as any)?.role || "user"}
+                  {session?.user?.role || "user"}
                 </p>
               </div>
               <ChevronDown className="h-4 w-4 text-muted-foreground" />

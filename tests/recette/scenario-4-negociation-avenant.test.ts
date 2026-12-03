@@ -8,6 +8,7 @@ import {
   agir,
   avancer,
   code,
+  codeCommande,
   commandeAuJalon,
   creerClient,
   creerCommande,
@@ -38,7 +39,7 @@ const resume = (versions: Version[]) => versions.map((v) => [v.numeroDevis, v.st
 describe("Scénario 4 — négociation puis avenant", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
   const V1 = 59500; // 50 000 HT
   const V2 = 53550; // 45 000 HT
   const V4 = 71400; // 60 000 HT
@@ -68,7 +69,7 @@ describe("Scénario 4 — négociation puis avenant", () => {
     ok(await agir(id, "administration", "envoyer_devis", { canal: "Email" }));
 
     devis = (await lireDevis(id)).courant;
-    expect(devis).toMatchObject({ numeroDevis: `DEV ${CODE}`, version: 1, statut: "Envoyé", montant: V1 });
+    expect(devis).toMatchObject({ numeroDevis: `D${CODE.slice(1)}`, version: 1, statut: "Envoyé", montant: V1 });
     const c = await lireCommande(id);
     expect(c.statut).toBe("Devis envoyé");
     expect(c.prix_chip7).toBe(V1);
@@ -86,8 +87,8 @@ describe("Scénario 4 — négociation puis avenant", () => {
     expect(e.etape).toBe(2);
     const devis = await lireDevis(id);
     expect(resume(devis.versions)).toEqual([
-      [`DEV ${CODE} v2`, "Brouillon", V1], // copie de la v1
-      [`DEV ${CODE}`, "Remplacé", V1],
+      [`D${CODE.slice(1)} v2`, "Brouillon", V1], // copie de la v1
+      [`D${CODE.slice(1)}`, "Remplacé", V1],
     ]);
     expect(devis.versions[1].motifAjustement).toBe("Le client demande une remise de 10 %");
     expect(devis.courant).toMatchObject({ version: 2, statut: "Brouillon", modifiable: true, delaiProductionJ: 5 });
@@ -115,8 +116,8 @@ describe("Scénario 4 — négociation puis avenant", () => {
     expect(e.etape).toBe(5);
     const devis = await lireDevis(id);
     expect(resume(devis.versions)).toEqual([
-      [`DEV ${CODE} v2`, "Accepté", V2],
-      [`DEV ${CODE}`, "Remplacé", V1],
+      [`D${CODE.slice(1)} v2`, "Accepté", V2],
+      [`D${CODE.slice(1)}`, "Remplacé", V1],
     ]);
     const f = await lireFinance(id);
     expect(f.prix).toBe(V2);
@@ -144,7 +145,7 @@ describe("Scénario 4 — négociation puis avenant", () => {
 
     let devis = await lireDevis(id);
     expect(devis.courant).toMatchObject({
-      numeroDevis: `DEV ${CODE} v3`,
+      numeroDevis: `D${CODE.slice(1)} v3`,
       version: 3,
       statut: "Brouillon",
       avenant: true,
@@ -171,7 +172,7 @@ describe("Scénario 4 — négociation puis avenant", () => {
 
   it("avenant validé : le montant dû devient celui de l'avenant", async () => {
     ok(await agir(id, "gerant", "etablir_avenant", { motif: "Dimensions modifiées par le client" }));
-    expect((await lireDevis(id)).courant).toMatchObject({ numeroDevis: `DEV ${CODE} v4`, avenant: true, statut: "Brouillon" });
+    expect((await lireDevis(id)).courant).toMatchObject({ numeroDevis: `D${CODE.slice(1)} v4`, avenant: true, statut: "Brouillon" });
 
     // Le brouillon d'avenant se modifie alors que la commande est confirmée (administration / gérant seulement)
     refus(await saisirDevis(id, "technique", { lignes: ligne(60000) }), 403);
@@ -185,10 +186,10 @@ describe("Scénario 4 — négociation puis avenant", () => {
 
     const devis = await lireDevis(id);
     expect(resume(devis.versions)).toEqual([
-      [`DEV ${CODE} v4`, "Accepté", V4],
-      [`DEV ${CODE} v3`, "Refusé", V2],
-      [`DEV ${CODE} v2`, "Remplacé", V2],
-      [`DEV ${CODE}`, "Remplacé", V1],
+      [`D${CODE.slice(1)} v4`, "Accepté", V4],
+      [`D${CODE.slice(1)} v3`, "Refusé", V2],
+      [`D${CODE.slice(1)} v2`, "Remplacé", V2],
+      [`D${CODE.slice(1)}`, "Remplacé", V1],
     ]);
     expect(devis.courant.validePar).toBe(nomDe("gerant"));
     const c = await lireCommande(id);
@@ -199,18 +200,24 @@ describe("Scénario 4 — négociation puis avenant", () => {
     expect((await lireFinance(id)).rapprochement.controles.find((k: { cle: string }) => k.cle === "devis")).toMatchObject({ ok: true });
   });
 
-  it("facture au nouveau montant ; annulation et réémission de la facture ; clôture", async () => {
+  it("règlement du nouveau montant ; facture, annulation et réémission ; clôture", async () => {
     await avancer(id, "bl_emis", { depuis: "confirmee" });
     let e = await etat(id);
     expect(e.statut).toBe("Bon de livraison émis");
-    expect((await lireDocuments(id)).actif("BL")?.donnees.numeroDevis).toBe(`DEV ${CODE} v4`);
+    expect((await lireDocuments(id)).actif("BL")?.donnees.numeroDevis).toBe(`D${CODE.slice(1)} v4`);
 
-    // La facture suit le BL : elle reprend la version acceptée en vigueur (l'avenant)
+    // La facture s'émet une fois la commande soldée : règlement du montant de l'avenant d'abord
+    refus(await agir(id, "finance", "emettre_facture"), 400, "Commande soldée (reste à payer = 0)");
+    refus(await verser(clientId, "finance", { montant: V4 + 1, mode: "Chèque", affectations: [{ commandeId: id, montant: V4 + 1 }] }), 400, "dépasse son reste à payer");
+    const v = ok(await verser(clientId, "finance", { montant: V4, mode: "Chèque", affectations: [{ commandeId: id, montant: V4 }] }), 201);
+    expect(v.numeroRecu).toBe(`REC ${code(1)}`);
+
+    // La facture reprend la version acceptée en vigueur (l'avenant)
     const emission = ok(await agir(id, "finance", "emettre_facture"));
     expect(emission.documents).toEqual([`FAC ${code(1)}`]);
     let f = await lireFinance(id);
     expect(f.facture).toMatchObject({ numero: `FAC ${code(1)}`, montantHt: 60000, montantTva: 11400, montantTtc: V4 });
-    expect(f.facture.donnees.numeroDevis).toBe(`DEV ${CODE} v4`);
+    expect(f.facture.donnees.numeroDevis).toBe(`D${CODE.slice(1)} v4`);
     expect(f.rapprochement.controles.find((k: { cle: string }) => k.cle === "facture")).toMatchObject({ ok: true });
 
     // Facture active : ni avenant ni annulation de la commande
@@ -227,7 +234,7 @@ describe("Scénario 4 — négociation puis avenant", () => {
     expect(f.facture).toBeNull();
     expect(f.factures).toHaveLength(1);
     expect(f.factures[0]).toMatchObject({ actif: false, motifAnnulation: "Erreur sur l'adresse du client", annuleePar: nomDe("gerant") });
-    expect(f.statutFinancier).toBe("En attente de règlement");
+    expect(f.statutFinancier).toBe("Soldée"); // déjà réglée : l'annulation de la facture ne change pas le solde
 
     const reemission = ok(await agir(id, "gerant", "emettre_facture"));
     expect(reemission.documents).toEqual([`FAC ${code(2)}`]);
@@ -235,12 +242,9 @@ describe("Scénario 4 — négociation puis avenant", () => {
     expect(docs.numeros("FAC")).toEqual([`FAC ${code(1)}`, `FAC ${code(2)}`]);
     expect(docs.actif("FAC")?.numero).toBe(`FAC ${code(2)}`);
 
-    // Remise, règlement du nouveau montant, clôture
+    // Remise, clôture
     await deposerFichier(id, "BL_SIGNE");
     ok(await agir(id, "administration", "remettre_client", { recuPar: "M. Mitidja", identiteVerifiee: true }));
-    refus(await verser(clientId, "finance", { montant: V4 + 1, mode: "Chèque", affectations: [{ commandeId: id, montant: V4 + 1 }] }), 400, "dépasse son reste à payer");
-    const v = ok(await verser(clientId, "finance", { montant: V4, mode: "Chèque", affectations: [{ commandeId: id, montant: V4 }] }), 201);
-    expect(v.numeroRecu).toBe(`REC ${code(1)}`);
     f = await lireFinance(id);
     expect(f.statutFinancier).toBe("Soldée");
     expect(f.rapprochement).toMatchObject({ ok: true, ecarts: [] });

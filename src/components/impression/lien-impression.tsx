@@ -33,4 +33,5 @@ export const cheminImpression = {
   finProduction: (commandeId: number | string) => `/app/imprimer/fin-production/${commandeId}`,
   facture: (factureId: number) => `/app/imprimer/facture/${factureId}`,
   recu: (versementId: number) => `/app/imprimer/recu/${versementId}`,
+  bonLivraison: (bonId: number) => `/app/imprimer/bon-livraison/${bonId}`,
 };

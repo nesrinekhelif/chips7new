@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   agir,
   code,
+  codeCommande,
   creerClient,
   creerCommande,
   deposerFichier,
@@ -29,7 +30,7 @@ import {
 describe("Scénario 2 — cas B, livraison par livreur", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
 
   // Coefficient 1 : 8 000 + 2 × 30 000 = 68 000 HT ; TVA 19 % = 12 920 ; TTC = 80 920
   const LIGNES = [
@@ -105,7 +106,7 @@ describe("Scénario 2 — cas B, livraison par livreur", () => {
 
     // Devis saisi et soumis avant la conversion : estimation préliminaire
     const saisi = ok(await saisirDevis(id, "administration", { lignes: LIGNES, delaiProductionJ: 6 }));
-    expect(saisi.courant).toMatchObject({ numeroDevis: `DEV ${CODE}`, montantHt: HT, montantTva: TVA, montantTtc: TTC, montant: TTC });
+    expect(saisi.courant).toMatchObject({ numeroDevis: `D${CODE.slice(1)}`, montantHt: HT, montantTva: TVA, montantTtc: TTC, montant: TTC });
     ok(await agir(id, "administration", "soumettre_devis"));
     const devis = (await lireDevis(id)).courant;
     expect(devis.statut).toBe("Soumis");
@@ -192,7 +193,7 @@ describe("Scénario 2 — cas B, livraison par livreur", () => {
     expect((await lireDocuments(id)).actif("BL")?.donnees).toMatchObject({
       modeReception: "LIVRAISON",
       adresseLivraison: ADRESSE,
-      numeroDevis: `DEV ${CODE}`,
+      numeroDevis: `D${CODE.slice(1)}`,
     });
   });
 
@@ -244,21 +245,15 @@ describe("Scénario 2 — cas B, livraison par livreur", () => {
     expect(c.preuve_livraison).toContain("accusé du livreur");
   });
 
-  it("étape 11 — facture, solde de la commande, clôture", async () => {
+  it("étape 11 — solde de la commande, facture, clôture", async () => {
+    // La facture n'est plus une condition de clôture ; elle s'émet une fois la commande soldée
     let e = await etat(id);
     expect(e.manquantes("cloturer")).toEqual([
       "Solde financier encaissé (reste à payer = 0)",
-      "Facture émise",
       "Rapprochement devis / facture / encaissé sans écart",
     ]);
-    refus(await agir(id, "gerant", "cloturer"), 400, "Facture émise");
-
-    const emission = ok(await agir(id, "gerant", "emettre_facture"));
-    expect(emission.documents).toEqual([`FAC ${code(1)}`]);
-    let f = await lireFinance(id);
-    expect(f.statutFinancier).toBe("Facturée — en attente de règlement");
-    expect(f.facture).toMatchObject({ montantHt: HT, montantTva: TVA, montantTtc: TTC, blNumero: `BL ${CODE}`, emisPar: nomDe("gerant") });
-    refus(await agir(id, "finance", "cloturer"), 400, "Solde financier encaissé");
+    refus(await agir(id, "gerant", "cloturer"), 400, "Solde financier encaissé");
+    refus(await agir(id, "gerant", "emettre_facture"), 400, "Commande soldée (reste à payer = 0)");
 
     // Bouton « Payée » : le reste dû est encaissé (reçu suivant)
     refus(await payer(id, "atelier", { action: "solder" }), 403, "Réservé à");
@@ -267,11 +262,19 @@ describe("Scénario 2 — cas B, livraison par livreur", () => {
     expect(solde.verseAjoute).toBe(TTC - VERSE_RECEPTION);
     expect(solde.creditUtilise).toBe(0);
 
-    f = await lireFinance(id);
+    let f = await lireFinance(id);
     expect(f.statutFinancier).toBe("Soldée");
     expect(f.reste).toBe(0);
     expect(f.rapprochement.ok).toBe(true);
     expect(f.versements.map((v: { numeroRecu: string }) => v.numeroRecu).sort()).toEqual([`REC ${code(1)}`, `REC ${code(2)}`]);
+
+    // Soldée : le gérant émet la facture
+    const emission = ok(await agir(id, "gerant", "emettre_facture"));
+    expect(emission.documents).toEqual([`FAC ${code(1)}`]);
+    f = await lireFinance(id);
+    expect(f.statutFinancier).toBe("Soldée");
+    expect(f.rapprochement.ok).toBe(true);
+    expect(f.facture).toMatchObject({ montantHt: HT, montantTva: TVA, montantTtc: TTC, blNumero: `BL ${CODE}`, emisPar: nomDe("gerant") });
 
     e = await etat(id);
     expect(e.manquantes("cloturer")).toEqual([]);

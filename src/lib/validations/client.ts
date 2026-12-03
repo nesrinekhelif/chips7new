@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MODES } from "@/lib/modes";
+import { entier, nombre, saisieNombre } from "./commun";
 
 // Anciennes valeurs (défaut Prisma "Espece", saisies "Especes") ramenées au libellé canonique.
 const LEGACY_MODES: Record<string, (typeof MODES)[number]> = {
@@ -55,6 +56,17 @@ export const clientSchema = z.object({
       .number({ invalid_type_error: "Le coefficient de marge doit être un nombre" })
       .finite("Le coefficient de marge doit être un nombre")
       .positive("Le coefficient de marge doit être supérieur à 0")
+  ),
+  // Crédit client (lib/credit) : vide = pas de limite ; 0 = paiement d'avance. Réservé au gérant (routes clients)
+  plafondCreance: saisieNombre(
+    nombre("Plafond de créance").min(0, "Plafond de créance : montant négatif refusé").nullable().optional()
+  ),
+  delaiPaiementJours: saisieNombre(
+    entier("Délai de paiement")
+      .min(0, "Délai de paiement : valeur négative refusée")
+      .max(3650, "Délai de paiement : 3650 jours maximum")
+      .nullable()
+      .optional()
   ),
 });
 

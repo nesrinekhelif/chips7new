@@ -6,7 +6,9 @@ import { instantaneFacture, versFactureDTO, type SourceFacture } from "./facture
 import { acompte, rapprochement, statutFinancier } from "./finance-statut";
 import { prochainNumero } from "./numerotation";
 import { getParametres } from "./parametres";
-import type { Contexte } from "./workflow";
+import { chargerDossier } from "./dossier";
+import { getAction, peutAgir, verifier, type Contexte } from "./workflow";
+import type { Droits } from "./api";
 
 // Factures côté serveur : émission / annulation dans la transaction des actions,
 // et lecture du suivi financier d'une commande (GET /api/commandes/[id]/finance).
@@ -15,7 +17,13 @@ import type { Contexte } from "./workflow";
  * Émet la facture de la commande : numéro FAC (suite sans trou, dans la transaction),
  * instantané depuis la version de devis acceptée, le BL actif et les paramètres de l'entreprise.
  */
-export async function emettreFacture(tx: Prisma.TransactionClient, commandeId: number, ctx: Contexte) {
+export async function emettreFacture(
+  tx: Prisma.TransactionClient,
+  commandeId: number,
+  ctx: Contexte,
+  /** Facture groupée : numéro déjà attribué, partagé par les commandes du groupe. */
+  numeroImpose?: string
+) {
   const c = await tx.commande.findUniqueOrThrow({
     where: { id: commandeId },
     include: {
@@ -36,7 +44,12 @@ export async function emettreFacture(tx: Prisma.TransactionClient, commandeId: n
   if (!devis) throw new ErreurApi(409, "Aucun devis accepté : facture impossible");
 
   const p = await getParametres(tx);
-  const numero = await prochainNumero("FAC", tx, ctx.maintenant);
+  const numero =
+    numeroImpose ??
+    (await prochainNumero("FAC", tx, ctx.maintenant, {
+      modele: p.factureModele,
+      depart: p.factureNumeroDepart,
+    }));
   const source: SourceFacture = {
     numeroCommande: c.numeroCommande,
     nomFichier: c.nomFichier,
@@ -89,11 +102,98 @@ export async function emettreFacture(tx: Prisma.TransactionClient, commandeId: n
 export async function annulerFacture(tx: Prisma.TransactionClient, commandeId: number, motif: string, ctx: Contexte) {
   const active = await tx.facture.findFirst({ where: { commandeId, annuleeLe: null }, orderBy: { id: "desc" } });
   if (!active) throw new ErreurApi(409, "Aucune facture active à annuler");
-  await tx.facture.update({
-    where: { id: active.id },
-    data: { annuleeLe: ctx.maintenant, annuleePar: ctx.par || null, motifAnnulation: motif.trim() || "Annulation" },
+  // Facture groupée : l'annulation vaut pour toutes les commandes qui portent ce numéro
+  const groupe = await tx.facture.findMany({ where: { numero: active.numero, annuleeLe: null } });
+  const motifFinal = motif.trim() || "Annulation";
+  await tx.facture.updateMany({
+    where: { id: { in: groupe.map((f) => f.id) } },
+    data: { annuleeLe: ctx.maintenant, annuleePar: ctx.par || null, motifAnnulation: motifFinal },
   });
+  const autres = groupe.filter((f) => f.commandeId !== commandeId);
+  if (autres.length > 0) {
+    const commandes = await tx.commande.findMany({
+      where: { id: { in: autres.map((f) => f.commandeId) } },
+      select: { id: true, statut: true },
+    });
+    await tx.historiqueStatut.createMany({
+      data: commandes.map((c) => ({
+        commandeId: c.id,
+        ancienStatut: c.statut,
+        nouveauStatut: c.statut,
+        action: "annuler_facture",
+        par: ctx.par || "système",
+        commentaire: `Facture groupée ${active.numero} annulée (depuis une autre commande du groupe) : ${motifFinal}`,
+      })),
+    });
+  }
   return active.numero;
+}
+
+export interface ResultatGroupe {
+  numero: string;
+  commandes: { id: number; numeroCommande: string }[];
+}
+
+/**
+ * Émet UNE facture pour plusieurs commandes d'un même client : un seul numéro, une ligne `factures`
+ * par commande (montants de sa version de devis acceptée). Mêmes règles que l'action `emettre_facture`
+ * pour chaque commande, plus : au moins deux commandes, même client, même taux de TVA.
+ * Tout ou rien (transaction) ; une entrée d'historique par commande.
+ */
+export async function emettreFactureGroupee(commandeIds: number[], droits: Droits, ctx: Contexte): Promise<ResultatGroupe> {
+  const ids = [...new Set(commandeIds)];
+  if (ids.length < 2) throw new ErreurApi(400, "Sélectionnez au moins deux commandes à regrouper");
+
+  const dossiers: NonNullable<Awaited<ReturnType<typeof chargerDossier>>>[] = [];
+  for (const id of ids) {
+    const charge = await chargerDossier(id);
+    if (!charge) throw new ErreurApi(404, `Commande ${id} introuvable`);
+    dossiers.push(charge);
+  }
+
+  const erreurs: string[] = [];
+  const action = getAction("emettre_facture");
+  if (!action) throw new ErreurApi(500, "Action de facturation introuvable");
+  if (!peutAgir(action, droits.roles, droits.estAdmin)) {
+    throw new ErreurApi(403, `Facturation réservée à : ${action.roles.join(", ")}`);
+  }
+  for (const { commande, dossier } of dossiers) {
+    const r = verifier(action, dossier, {});
+    if (!r.ok) erreurs.push(`${commande.numeroCommande} : ${r.erreurs.join(" · ")}`);
+  }
+  const clients = new Set(dossiers.map((d) => d.dossier.clientId));
+  if (clients.size !== 1 || clients.has(null)) erreurs.push("Les commandes doivent appartenir au même client");
+  if (erreurs.length > 0) throw new ErreurApi(400, erreurs.join(" — "), { erreurs });
+
+  return db.$transaction(async (tx) => {
+    const p = await getParametres(tx);
+    const taux = await tx.devis.findMany({
+      where: { commandeId: { in: ids }, statut: DEVIS.ACCEPTE },
+      select: { commandeId: true, tauxTva: true },
+      orderBy: { version: "desc" },
+    });
+    const parCommande = new Map<number, number>();
+    for (const t of taux) if (t.commandeId !== null && !parCommande.has(t.commandeId)) parCommande.set(t.commandeId, t.tauxTva);
+    if (new Set(parCommande.values()).size > 1) {
+      throw new ErreurApi(400, "Les commandes ont des taux de TVA différents (avec / sans facture) : elles ne peuvent pas être regroupées");
+    }
+    const numero = await prochainNumero("FAC", tx, ctx.maintenant, {
+      modele: p.factureModele,
+      depart: p.factureNumeroDepart,
+    });
+    for (const { commande } of dossiers) await emettreFacture(tx, commande.id, ctx, numero);
+    await tx.historiqueStatut.createMany({
+      data: dossiers.map(({ commande }) => ({
+        commandeId: commande.id,
+        ancienStatut: commande.statut,
+        nouveauStatut: commande.statut,
+        action: "emettre_facture",
+        par: ctx.par || "système",
+        commentaire: `Facture groupée émise — ${numero} (${dossiers.map((d) => d.commande.numeroCommande).join(", ")})`,
+      })),
+    });
+    return { numero, commandes: dossiers.map(({ commande }) => ({ id: commande.id, numeroCommande: commande.numeroCommande })) };
+  });
 }
 
 /** Factures de la commande, récentes d'abord. */

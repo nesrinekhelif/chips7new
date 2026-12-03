@@ -27,7 +27,14 @@ const TYPES_ENTREE = ["TRACE_FOURNI", CAS_B] as const;
  * `statut` est lu pour refuser un changement hors procédure ; `verse` (envoyé par la liste) est ignoré.
  */
 export const commandeUpdateSchema = objet({
-  clientId: saisieNombre(entier("Client").positive("Client invalide").nullable().optional()),
+  // Absent : inchangé ; une commande ne peut pas être sans client
+  clientId: saisieNombre(
+    z
+      .number({ invalid_type_error: "Client obligatoire : toute commande est rattachée à un client" })
+      .int("Client invalide")
+      .positive("Client invalide")
+      .optional()
+  ),
   nomFichier: z
     .string({ invalid_type_error: NOM_FICHIER_OBLIGATOIRE })
     .trim()
@@ -55,8 +62,12 @@ export const commandeUpdateSchema = objet({
   fichierRecu: booleenOuAbsent("Fichier reçu"),
   typeCarton: texteOuNull("Type de carton"),
   typeMachine: texteOuNull("Type de machine"),
+  effetMiroir: booleenOuAbsent("Effet miroir"),
+  // Entier de la liste des marges ; 0 mm est une marge valable
+  largeurContourMm: saisieNombre(entier("Marge contour").min(0, "Marge contour : valeur négative refusée").optional()),
   longueurMm: saisieNombre(nombre("Longueur").nullable().optional()),
   largeurMm: saisieNombre(nombre("Largeur").nullable().optional()),
+  surfaceM2: saisieNombre(nombre("Surface").min(0, "Surface : valeur négative refusée").nullable().optional()),
   // "" / null → 0
   prixChip7: saisieNombre(
     nombre("Prix")

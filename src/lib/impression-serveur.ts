@@ -8,6 +8,7 @@ import { authOptions, droits } from "./auth";
 import { db } from "./db";
 import { getParametres } from "./parametres";
 import { versDocumentDTO } from "./documents";
+import { chargerBon } from "./bons-livraison-serveur";
 import { lignesFacture, versFactureDTO, type DonneesFacture } from "./factures";
 
 /** Session obligatoire : sinon connexion puis retour sur la page demandée. */
@@ -135,7 +136,42 @@ export const chargerFacture = cache(async (id: number) => {
     montantTva: dto.montantTva,
     montantTtc: dto.montantTtc,
   };
+  // Facture groupée : toutes les commandes du numéro sur un seul document (lignes préfixées par la commande)
+  const lignes = await db.facture.findMany({ where: { numero: f.numero }, orderBy: { id: "asc" } });
+  if (lignes.length > 1) {
+    const dtos = lignes.map(versFactureDTO);
+    const somme = (cle: "montantHt" | "montantTva" | "montantTtc") =>
+      Math.round(dtos.reduce((s, x) => s + x[cle], 0) * 100) / 100;
+    const uniques = (v: (string | null)[]) => [...new Set(v.filter((x): x is string => !!x))].join(", ") || null;
+    Object.assign(donnees, {
+      codeCommande: uniques(dtos.map((x) => x.donnees.codeCommande)) ?? donnees.codeCommande,
+      numeroDevis: uniques(dtos.map((x) => x.donnees.numeroDevis)),
+      numeroBL: uniques(dtos.map((x) => x.donnees.numeroBL)),
+      designation: "",
+      lignes: dtos.flatMap((x) =>
+        (Array.isArray(x.donnees.lignes) ? x.donnees.lignes : []).map((l) => ({
+          ...l,
+          designation: `[${x.donnees.codeCommande}] ${x.donnees.designation ? `${x.donnees.designation} — ` : ""}${l.designation}`,
+        }))
+      ),
+      montantHt: somme("montantHt"),
+      montantTva: somme("montantTva"),
+      montantTtc: somme("montantTtc"),
+    });
+    return { ...dto, ...{ montantHt: donnees.montantHt, montantTva: donnees.montantTva, montantTtc: donnees.montantTtc }, donnees };
+  }
   return { ...dto, donnees };
+});
+
+// ─────────────────────────── Bon de livraison groupé ───────────────────────────
+
+export const chargerBonLivraison = cache(async (id: number) => {
+  const bon = await chargerBon(id);
+  if (!bon) return null;
+  const client = bon.client
+    ? await db.client.findUnique({ where: { id: bon.client.id }, select: { nom: true, adresse: true, telephone: true } })
+    : null;
+  return { bon, client };
 });
 
 // ─────────────────────────── Fiche de fin de production ───────────────────────────

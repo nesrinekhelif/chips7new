@@ -65,10 +65,16 @@ export function BadgeFinancier({ statut, className }: { statut: string | null | 
 export function FinancePanel({
   commande,
   refresh = 0,
+  actions,
+  onFacture,
 }: {
   commande: CommandePourFinance;
   /** Incrémenté par la page après une action ou un paiement : recharge le bloc. */
   refresh?: number;
+  /** Boutons placés dans l'en-tête du bloc (ex. « Marquer payée »). */
+  actions?: React.ReactNode;
+  /** Facture active (ou null) à chaque chargement : la fiche en tire son lien d'impression. */
+  onFacture?: (facture: { id: number; numero: string } | null) => void;
 }) {
   const [data, setData] = useState<ReponseFinance | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -95,7 +101,9 @@ export function FinancePanel({
     setErreur(null);
     setMasque(false);
     setData(d as ReponseFinance);
-  }, [commande.id]);
+    const f = (d as ReponseFinance).facture;
+    onFacture?.(f ? { id: f.id, numero: f.numero } : null);
+  }, [commande.id, onFacture]);
 
   useEffect(() => {
     charger();
@@ -114,11 +122,14 @@ export function FinancePanel({
   return (
     <Card className="cmyk-border-top">
       <CardHeader>
-        <CardTitle className="flex flex-wrap items-center gap-2">
-          <Wallet className="h-5 w-5" />
-          Finance
-          {data && <BadgeFinancier statut={data.statutFinancier} />}
-        </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex flex-wrap items-center gap-2">
+            <Wallet className="h-5 w-5" />
+            Finance
+            {data && <BadgeFinancier statut={data.statutFinancier} />}
+          </CardTitle>
+          {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
+        </div>
         <CardDescription>
           Montant dû = devis accepté ({avecFacture ? "TTC, commande avec facture" : "HT, commande sans facture"}).
           Les encaissements proviennent des versements affectés à la commande.
@@ -167,9 +178,7 @@ export function FinancePanel({
             <div className="grid gap-5 lg:grid-cols-2">
               {/* Facture */}
               <Section titre="Facture" icone={<Receipt className="h-3.5 w-3.5" />}>
-                {!avecFacture ? (
-                  <p className="text-muted-foreground">Commande sans facture (paiement en espèces) : pas de facture.</p>
-                ) : data.facture ? (
+                {data.facture ? (
                   <div className="rounded-md border p-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono font-semibold">{data.facture.numero}</span>
@@ -194,7 +203,11 @@ export function FinancePanel({
                 ) : (
                   <p className="text-muted-foreground">
                     Aucune facture active
-                    {importee ? " (commande importée)." : " — elle s'émet à l'étape 11, une fois le bon de livraison émis."}
+                    {importee
+                      ? " (commande importée)."
+                      : du > 0 && reste <= 0.004
+                        ? " — commande soldée : utilisez « Émettre la facture » en haut de la page."
+                        : ` — « Émettre la facture » sera proposée dès que la commande est soldée (reste ${formatDA(reste)}).`}
                   </p>
                 )}
                 {annulees.length > 0 && (

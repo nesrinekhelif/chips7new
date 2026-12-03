@@ -4,8 +4,9 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { formatDA, formatDate } from "@/lib/utils";
-import { Download } from "lucide-react";
+import { Download, Plus, Wallet } from "lucide-react";
 import Link from "next/link";
+import { BalanceAgee } from "@/components/finances/balance-agee";
 
 export const dynamic = "force-dynamic";
 
@@ -55,12 +56,26 @@ export default async function FinancesPage() {
           <h1 className="text-2xl font-bold tracking-tight">Finances</h1>
           <p className="text-sm text-muted-foreground">Créances clients et vieillissement</p>
         </div>
-        <Link href="/api/finances/export.csv">
-          <span className="inline-flex h-10 items-center gap-2 rounded-md border border-input bg-transparent px-4 text-sm font-medium hover:bg-accent cursor-pointer">
-            <Download className="h-4 w-4" />
-            Export CSV
-          </span>
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/api/finances/export.csv">
+            <span className="inline-flex h-10 items-center gap-2 rounded-md border border-input bg-transparent px-4 text-sm font-medium hover:bg-accent cursor-pointer">
+              <Download className="h-4 w-4" />
+              Export CSV
+            </span>
+          </Link>
+          <Link href="/app/finances/versements">
+            <span className="inline-flex h-10 items-center gap-2 rounded-md border border-input bg-transparent px-4 text-sm font-medium hover:bg-accent cursor-pointer">
+              <Wallet className="h-4 w-4" />
+              Versements clients
+            </span>
+          </Link>
+          <Link href="/app/finances/versements/nouveau">
+            <span className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 cursor-pointer">
+              <Plus className="h-4 w-4" />
+              Nouveau versement
+            </span>
+          </Link>
+        </div>
       </div>
 
       {/* Summary cards */}
@@ -91,85 +106,22 @@ export default async function FinancesPage() {
         </Card>
       </div>
 
-      {/* Aging table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Balance âgée des clients</CardTitle>
-          <CardDescription>Vieillissement des créances par tranche de 30 jours</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Client</TableHead>
-                <TableHead className="text-right">Facturé</TableHead>
-                <TableHead className="text-right">Versé</TableHead>
-                <TableHead className="text-right">Avoirs</TableHead>
-                <TableHead className="text-right">Balance</TableHead>
-                <TableHead className="text-right">0-30j</TableHead>
-                <TableHead className="text-right">31-60j</TableHead>
-                <TableHead className="text-right">61-90j</TableHead>
-                <TableHead className="text-right">&gt;90j</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {lignes.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell>
-                    <p className="font-medium">{l.nom}</p>
-                    <p className="text-xs text-muted-foreground">{l.telephone || ""}</p>
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(l.facture, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs text-green-600">{formatDA(l.verse, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs text-amber-600">{formatDA(l.avoirs, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">
-                    <span className={l.balance > 0 ? "text-destructive font-semibold" : l.balance < 0 ? "text-blue-600 font-semibold" : "text-muted-foreground"}>
-                      {formatDA(l.balance, 0)}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(l.t1, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(l.t2, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(l.t3, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">
-                    {l.t4 > 0 ? <span className="text-destructive font-semibold">{formatDA(l.t4, 0)}</span> : "—"}
-                  </TableCell>
-                </TableRow>
-              ))}
-              {lignes.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={9} className="text-center text-muted-foreground py-8">
-                    Aucune créance.
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-            {lignes.length > 0 && (
-              <tfoot>
-                <TableRow className="border-t-2 border-border font-semibold">
-                  <TableCell>Total</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(totaux.facture, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs text-green-600">{formatDA(totaux.verse, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs text-amber-600">{formatDA(totaux.avoirs, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs text-destructive">{formatDA(totaux.balance, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(totaux.t1, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(totaux.t2, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(totaux.t3, 0)}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{formatDA(totaux.t4, 0)}</TableCell>
-                </TableRow>
-              </tfoot>
-            )}
-          </Table>
-        </CardContent>
-      </Card>
+      {/* Balance âgée : recherche, filtres et tri */}
+      <BalanceAgee lignes={lignes} />
 
       {/* Derniers encaissements (lot 5 : numéro de reçu) */}
       <Card>
-        <CardHeader>
-          <CardTitle>Derniers encaissements</CardTitle>
-          <CardDescription>
-            Les {NB_RECENTS} derniers versements, avoirs et remboursements — chaque versement ou remboursement reçoit un
-            numéro de reçu à l&apos;enregistrement.
-          </CardDescription>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle>Derniers encaissements</CardTitle>
+            <CardDescription>
+              Les {NB_RECENTS} derniers versements, avoirs et remboursements — chaque versement ou remboursement reçoit un
+              numéro de reçu à l&apos;enregistrement.
+            </CardDescription>
+          </div>
+          <Link href="/app/finances/versements" className="text-sm font-medium text-primary hover:underline">
+            Tous les versements →
+          </Link>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
@@ -187,7 +139,12 @@ export default async function FinancesPage() {
               {recents.map((v) => (
                 <TableRow key={v.id} className={v.annule ? "text-muted-foreground" : undefined}>
                   <TableCell className="whitespace-nowrap font-mono text-xs">
-                    <span className={v.annule ? "line-through" : undefined}>{v.numeroRecu || "—"}</span>
+                    <Link
+                      href={`/app/finances/versements/${v.id}`}
+                      className={`text-primary hover:underline${v.annule ? " line-through" : ""}`}
+                    >
+                      {v.numeroRecu || `#${v.id}`}
+                    </Link>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-xs">{formatDate(v.dateVersement)}</TableCell>
                   <TableCell className="font-medium">{v.client?.nom || "—"}</TableCell>

@@ -1,0 +1,9 @@
+node_modules
+.next
+coverage
+sauvegardes
+public
+prisma/migrations
+package-lock.json
+tsconfig.tsbuildinfo
+next-env.d.ts

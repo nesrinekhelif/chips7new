@@ -4,6 +4,7 @@
 
 import { formatDA } from "@/lib/utils";
 import type { DonneesBL, DonneesOP } from "@/lib/documents";
+import type { BonLivraisonDTO } from "@/lib/bons-livraison";
 import { LIBELLE_ARRONDI, type DonneesFacture } from "@/lib/factures";
 import { dateFr, dimensions, val } from "./format";
 import { CaseVide, Choix, Ligne, Section, Signatures, TableauLignes, TitreSection, Total } from "./feuille";
@@ -111,8 +112,80 @@ export function ContenuBL({ d, numero }: { d: Partial<DonneesBL>; numero: string
       </Section>
 
       <Section titre="Mode de réception">
-        <Choix label="Mode" options={OPTIONS_MODE} valeur={mode} large />
-        {mode !== "RETRAIT" && <CaseVide label="Livreur (si livraison)" indication="Nom / entreprise :" large />}
+        {/* Retrait client : cases laissées vides, cochées à la main au moment de la remise */}
+        <Choix label="Mode" options={OPTIONS_MODE} valeur={mode === "RETRAIT" ? null : mode} large />
+        <CaseVide label="Livreur (si livraison)" indication="Nom / entreprise :" large />
+      </Section>
+
+      <Signatures
+        titre="Réception"
+        cases={[
+          { label: "Reçu par (nom)", nom: null },
+          { label: "Signature", nom: null },
+          { label: "Date de réception", nom: null, indication: "JJ/MM/AAAA" },
+        ]}
+      />
+    </>
+  );
+}
+
+// ─────────────────────────── Bon de livraison groupé ───────────────────────────
+
+/** Bon regroupant une ou plusieurs commandes d'un client (lib/bons-livraison) : une ligne par forme livrée. */
+export function ContenuBonLivraison({
+  b,
+  client,
+}: {
+  b: BonLivraisonDTO;
+  client: { nom: string | null; adresse: string | null; telephone: string | null } | null;
+}) {
+  const adresse = b.adresseLivraison || client?.adresse || null;
+  return (
+    <>
+      <Section titre="Références">
+        <Ligne label="N° bon de livraison" valeur={b.numero} mono />
+        <Ligne label="Date de sortie" valeur={dateFr(b.emisLe)} />
+        <Ligne label="Commandes" valeur={b.lignes.map((l) => l.numeroCommande).join(", ") || "—"} mono />
+        <Ligne label="Émis par" valeur={val(b.emisPar)} />
+      </Section>
+
+      <Section titre="Client">
+        <Ligne label="Nom / raison sociale" valeur={val(client?.nom)} />
+        <Ligne label="Téléphone" valeur={val(client?.telephone)} />
+        <Ligne label={b.modeReception === "LIVRAISON" ? "Adresse de livraison" : "Adresse"} valeur={val(adresse)} large />
+      </Section>
+
+      <section className="break-inside-avoid">
+        <TitreSection>Produits livrés</TitreSection>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs text-muted-foreground print:border-black">
+              <th className="py-1.5 pr-2 font-medium">N° commande (gravé / étiqueté)</th>
+              <th className="px-2 py-1.5 font-medium">Désignation</th>
+              <th className="py-1.5 pl-2 text-right font-medium">Quantité</th>
+            </tr>
+          </thead>
+          <tbody>
+            {b.lignes.map((l) => (
+              <tr key={l.documentId} className="break-inside-avoid border-b last:border-0 print:border-black/30">
+                <td className="py-1.5 pr-2 font-mono text-xs">{l.numeroCommande}</td>
+                <td className="px-2 py-1.5">Forme de découpe — {l.designation}</td>
+                <td className="py-1.5 pl-2 text-right font-mono text-xs">{l.quantite}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <Section titre="Mode de réception">
+        {/* Retrait client : cases laissées vides, cochées à la main au moment de la remise */}
+        <Choix label="Mode" options={OPTIONS_MODE} valeur={b.modeReception === "RETRAIT" ? null : b.modeReception} large />
+        {b.livreurNom ? (
+          <Ligne label="Livreur" valeur={b.livreurNom} large />
+        ) : (
+          <CaseVide label="Livreur (si livraison)" indication="Nom / entreprise :" large />
+        )}
+        {b.observation && <Ligne label="Observation" valeur={b.observation} large />}
       </Section>
 
       <Signatures

@@ -3,145 +3,8 @@ import { db } from "@/lib/db";
 import { lireFichier, lireFormulaire, route } from "@/lib/api";
 import { estClasseurExcel, refusFichierImport } from "@/lib/validations/fichier";
 import { Prisma } from "@prisma/client";
-import * as XLSX from "xlsx";
-import { STATUTS } from "@/lib/workflow";
+import { lireClasseur, type ImportLigne } from "@/lib/import-excel";
 import { lireCode, prochainNumero, reserverCode } from "@/lib/numerotation";
-
-const MOIS_FR = [
-  "JANVIER", "FEVRIER", "MARS", "AVRIL", "MAI", "JUIN",
-  "JUILLET", "AOUT", "SEPTEMBRE", "OCTOBRE", "NOVEMBRE", "DECEMBRE",
-];
-
-interface ImportLigne {
-  annee: number;
-  date: string;
-  nomClient: string;
-  nomFichier: string;
-  codeFichier: string;
-  longueurMm: number;
-  largeurMm: number;
-  surfaceM2: number;
-  metrageCoupantMm: number;
-  metrageRainantMm: number;
-  metragePerforantMm: number;
-  metrageMousseNoireMm: number;
-  metrageMousseMm: number;
-  prixChip7: number;
-  prixPublic: number;
-  verse: number;
-  reste: number;
-  observation: string;
-  delaiEnlevementJ: number;
-  statut: string;
-}
-
-function toFloat(v: unknown): number {
-  if (v === null || v === undefined) return 0;
-  if (typeof v === "boolean") return v ? 1 : 0;
-  if (typeof v === "number") return v;
-  const s = String(v).trim().replace(/\s/g, "").replace(/\u00a0/g, "").replace(",", ".");
-  if (!s) return 0;
-  const n = parseFloat(s);
-  return isNaN(n) ? 0 : n;
-}
-
-function toInt(v: unknown): number {
-  if (v === null || v === undefined) return 0;
-  if (typeof v === "boolean") return v ? 1 : 0;
-  if (typeof v === "number") return Math.floor(v);
-  const s = String(v).trim();
-  if (!s) return 0;
-  const n = parseInt(s, 10);
-  return isNaN(n) ? Math.floor(parseFloat(s) || 0) : n;
-}
-
-function cleanText(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  return String(v).trim();
-}
-
-function excelDate(v: unknown): Date | null {
-  if (v instanceof Date) return v;
-  if (typeof v === "number") {
-    // Excel serial date (days since 1899-12-30)
-    const base = new Date(Date.UTC(1899, 11, 30));
-    const dt = new Date(base.getTime() + v * 86400000);
-    return dt;
-  }
-  if (typeof v === "string") {
-    const d = new Date(v);
-    if (!isNaN(d.getTime())) return d;
-  }
-  return null;
-}
-
-function parseWorkbook(buffer: Buffer): ImportLigne[] {
-  const wb = XLSX.read(buffer, { type: "buffer", cellDates: true });
-  const lignes: ImportLigne[] = [];
-
-  for (const feuille of MOIS_FR) {
-    if (!wb.SheetNames.includes(feuille)) continue;
-    const ws = wb.Sheets[feuille];
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, blankrows: false });
-
-    for (let i = 0; i < rows.length; i++) {
-      // Skip header rows (first 3 rows: index 0-2, data starts at row 4 = index 3)
-      if (i < 3) continue;
-      const row = rows[i];
-      if (!row || row.length < 19) continue;
-
-      const dt = excelDate(row[0]);
-      if (!dt) continue;
-
-      const nomFichier = cleanText(row[2]);
-      if (!nomFichier) continue;
-
-      const nomClient = cleanText(row[1]) || "INCONNU";
-      const observation = cleanText(row[17]);
-      let delai = toInt(row[18]);
-      if (!delai && /^\d+$/.test(observation)) delai = parseInt(observation, 10);
-
-      const prixChip7 = toFloat(row[13]);
-      const prixPublic = toFloat(row[14]);
-      let verse = toFloat(row[15]);
-      let reste = toFloat(row[16]);
-      if (reste <= 0 && prixChip7 > 0) reste = prixChip7 - verse;
-
-      const obsLower = observation.toLowerCase();
-      let statut: string;
-      if (obsLower.includes("sold") || (!obsLower.includes("reste") && reste <= 0 && verse > 0)) {
-        statut = STATUTS.CLOTUREE;
-      } else {
-        statut = STATUTS.LIVREE;
-      }
-
-      lignes.push({
-        annee: dt.getFullYear(),
-        date: dt.toISOString().split("T")[0],
-        nomClient,
-        nomFichier,
-        codeFichier: cleanText(row[3]),
-        longueurMm: toFloat(row[4]),
-        largeurMm: toFloat(row[5]),
-        surfaceM2: toFloat(row[6]),
-        metrageCoupantMm: toFloat(row[7]),
-        metrageRainantMm: toFloat(row[8]),
-        metragePerforantMm: toFloat(row[9]),
-        metrageMousseNoireMm: toFloat(row[10]),
-        metrageMousseMm: toFloat(row[11]),
-        prixChip7,
-        prixPublic,
-        verse,
-        reste,
-        observation,
-        delaiEnlevementJ: delai,
-        statut,
-      });
-    }
-  }
-
-  return lignes;
-}
 
 // L'import crée et met à jour des commandes, des clients et des versements en masse
 export const POST = route(async ({ req }) => {
@@ -157,10 +20,10 @@ export const POST = route(async ({ req }) => {
   let lignes: ImportLigne[];
 
   try {
-    lignes = parseWorkbook(buffer);
-  } catch (e: any) {
+    lignes = await lireClasseur(buffer);
+  } catch (e) {
     return NextResponse.json(
-      { error: `Erreur de lecture du fichier: ${e.message}` },
+      { error: `Erreur de lecture du fichier: ${e instanceof Error ? e.message : String(e)}` },
       { status: 400 }
     );
   }
@@ -182,6 +45,7 @@ export const POST = route(async ({ req }) => {
   let cree = 0;
   let maj = 0;
   let ignore = 0;
+  let sansClient = 0;
   let clientsCrees = 0;
 
   // Build client lookup (normalized name -> id)
@@ -210,17 +74,21 @@ export const POST = route(async ({ req }) => {
       continue;
     }
 
+    // Toute commande a un client : une ligne sans nom de client n'est pas importée
+    if (!ligne.nomClient?.trim()) {
+      sansClient++;
+      ignore++;
+      continue;
+    }
+
     // Find or create client
-    let clientId: number | null = null;
-    if (ligne.nomClient) {
-      const nomKey = ligne.nomClient.toUpperCase().trim();
-      clientId = refClients[nomKey] ?? null;
-      if (clientId === null) {
-        const newClient = await db.client.create({ data: { nom: ligne.nomClient } });
-        clientId = newClient.id;
-        refClients[nomKey] = newClient.id;
-        clientsCrees++;
-      }
+    const nomKey = ligne.nomClient.toUpperCase().trim();
+    let clientId: number | null = refClients[nomKey] ?? null;
+    if (clientId === null) {
+      const newClient = await db.client.create({ data: { nom: ligne.nomClient } });
+      clientId = newClient.id;
+      refClients[nomKey] = newClient.id;
+      clientsCrees++;
     }
 
     const key = `${ligne.date}|${ligne.nomFichier.toUpperCase()}`;
@@ -233,7 +101,7 @@ export const POST = route(async ({ req }) => {
       await db.commande.update({
         where: { id: cmdId },
         data: {
-          clientId: clientId ?? undefined,
+          clientId,
           codeFichier: ligne.codeFichier || null,
           longueurMm: ligne.longueurMm || null,
           largeurMm: ligne.largeurMm || null,
@@ -267,7 +135,7 @@ export const POST = route(async ({ req }) => {
         }
         return tx.commande.create({
         data: {
-          clientId: clientId ?? null,
+          clientId,
           numeroCommande,
           codeFichier: ligne.codeFichier || null,
           nomFichier: ligne.nomFichier,
@@ -308,7 +176,7 @@ export const POST = route(async ({ req }) => {
       nbMaj: maj,
       nbIgnore: ignore,
       anneeReference: Number(anneeRef),
-      detail: `${cree} créées, ${maj} mises à jour, ${ignore} ignorées, ${clientsCrees} clients créés`,
+      detail: `${cree} créées, ${maj} mises à jour, ${ignore} ignorées (dont ${sansClient} sans client), ${clientsCrees} clients créés`,
     },
   });
 
@@ -319,7 +187,10 @@ export const POST = route(async ({ req }) => {
     maj,
     ignore,
     clientsCrees,
+    sansClient,
     annee: anneeRef,
-    message: `Import terminé: ${cree} créées, ${maj} mises à jour, ${ignore} ignorées`,
+    message:
+      `Import terminé: ${cree} créées, ${maj} mises à jour, ${ignore} ignorées` +
+      (sansClient > 0 ? ` (dont ${sansClient} sans nom de client : à compléter dans le classeur)` : ""),
   });
 }, { roles: ["gerant"], refus: "Import réservé au gérant" });

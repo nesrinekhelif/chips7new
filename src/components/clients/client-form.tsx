@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useSession } from "next-auth/react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { clientSchema, normalizeMode } from "@/lib/validations/client";
+import { peutDeroger } from "@/lib/credit";
 import { MODES } from "@/lib/modes";
 import { ListeSelect, useListe } from "@/components/parametres/liste-select";
 import type { ClientRow } from "./clients-view";
@@ -27,6 +29,8 @@ type FormValues = {
   contour: string;
   modePaiement: string;
   coefficientMarge: string;
+  plafondCreance: string;
+  delaiPaiementJours: string;
 };
 
 function toFormValues(client: ClientRow | null, nomInitial = ""): FormValues {
@@ -42,6 +46,8 @@ function toFormValues(client: ClientRow | null, nomInitial = ""): FormValues {
     contour: client?.contour ?? "",
     modePaiement: (MODES as readonly string[]).includes(mode) ? mode : MODES[0],
     coefficientMarge: String(client?.coefficientMarge ?? 1),
+    plafondCreance: client?.plafondCreance != null ? String(client.plafondCreance) : "",
+    delaiPaiementJours: client?.delaiPaiementJours != null ? String(client.delaiPaiementJours) : "",
   };
 }
 
@@ -66,6 +72,9 @@ export function ClientForm({
   className?: string;
 }) {
   const [serverError, setServerError] = useState<string | null>(null);
+  const { data: session } = useSession();
+  // Plafond et délai de paiement : modifiables par le gérant ou l'administrateur seulement (contrôlé aussi par l'API)
+  const peutRegler = peutDeroger(session?.user?.roles ?? [], session?.user?.role === "admin");
   const typesMachine = useListe("types-machine");
   const margesContour = useListe("marges-contour");
   const {
@@ -168,6 +177,34 @@ export function ClientForm({
             {...register("coefficientMarge")}
             aria-invalid={!!errors.coefficientMarge}
           />
+        </Field>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Plafond de créance (DA HT)" error={errors.plafondCreance?.message} htmlFor="plafondCreance">
+          <Input
+            id="plafondCreance"
+            inputMode="decimal"
+            placeholder="Pas de limite"
+            disabled={!peutRegler}
+            {...register("plafondCreance")}
+            aria-invalid={!!errors.plafondCreance}
+          />
+          <p className="text-xs text-muted-foreground">
+            Encours maximal autorisé. Vide : pas de limite ; 0 : paiement d&apos;avance.
+          </p>
+        </Field>
+        <Field label="Délai de paiement (jours)" error={errors.delaiPaiementJours?.message} htmlFor="delaiPaiementJours">
+          <Input
+            id="delaiPaiementJours"
+            inputMode="numeric"
+            placeholder="Pas de limite"
+            disabled={!peutRegler}
+            {...register("delaiPaiementJours")}
+            aria-invalid={!!errors.delaiPaiementJours}
+          />
+          <p className="text-xs text-muted-foreground">
+            Au-delà, une commande impayée bloque les nouvelles confirmations. Vide : pas de limite.
+          </p>
         </Field>
       </div>
       <Field label="Adresse" error={errors.adresse?.message} htmlFor="adresse">

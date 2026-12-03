@@ -2,7 +2,7 @@
 // Pur : partagé par le formulaire « Nouvelle commande » (alerte) et l'API POST /api/commandes (400).
 
 export const CHAMPS_OBLIGATOIRES = [
-  { cle: "clientId", label: "Client (pour le versement)" },
+  { cle: "clientId", label: "Client" },
   { cle: "nomFichier", label: "Nom du fichier" },
   { cle: "dateCommande", label: "Date" },
   { cle: "canalReception", label: "Canal de réception" },
@@ -23,8 +23,8 @@ const avecVersement = (d: Donnees) => d.versement === true;
 
 /** Règle de chaque champ : `true` si la valeur est acceptable (reçoit aussi le reste de la saisie). */
 const REGLES: Record<CleObligatoire, (v: unknown, d: Donnees) => boolean> = {
-  // Un versement appartient toujours à un client ; sans versement, le client reste facultatif
-  clientId: (v, d) => !avecVersement(d) || (Number.isInteger(Number(v)) && Number(v) > 0),
+  // Toute commande appartient à un client (plafond de créance, balance, versements)
+  clientId: (v) => v !== null && v !== undefined && v !== "" && Number.isInteger(Number(v)) && Number(v) > 0,
   nomFichier: texte,
   dateCommande: (v) => texte(v) && !isNaN(new Date(String(v)).getTime()),
   canalReception: texte,

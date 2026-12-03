@@ -21,17 +21,17 @@ describe("processus (page générée depuis lib/workflow)", () => {
     expect(conditionsDecrites(action("lancer_production"))).toContain("Tracé converti validé par le client (cas B)");
   });
 
-  it("règle d'or de clôture : facture exigée seulement avec facture, sans doublon", () => {
+  it("règle d'or de clôture : sans doublon, la facture n'est plus exigée", () => {
     const c = conditionsDecrites(action("cloturer"));
     expect(c).toEqual(
       expect.arrayContaining([
         "Bon de livraison signé",
         "Tracé archivé (tracé client ou converti déposé)",
         "Solde financier encaissé (reste à payer = 0)",
-        "Facture émise",
         "Rapprochement devis / facture / encaissé sans écart",
       ])
     );
+    expect(c).not.toContain("Facture émise");
     expect(new Set(c).size).toBe(c.length);
   });
 

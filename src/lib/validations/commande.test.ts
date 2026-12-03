@@ -52,10 +52,9 @@ describe("commandeUpdateSchema (PUT /api/commandes/[id])", () => {
     });
   });
 
-  it("valeurs vides : client retiré, prix et délai à 0, quantité au moins 1, date et type inchangés", () => {
+  it("valeurs vides : prix et délai à 0, quantité au moins 1, date et type inchangés", () => {
     expect(
       commandeUpdateSchema.parse({
-        clientId: null,
         prixChip7: "",
         delaiEnlevementJ: null,
         quantite: 0,
@@ -64,11 +63,21 @@ describe("commandeUpdateSchema (PUT /api/commandes/[id])", () => {
         canalReception: null,
         avecFacture: null,
       })
-    ).toEqual({ clientId: null, prixChip7: 0, delaiEnlevementJ: 0, quantite: 1, canalReception: null, avecFacture: false });
+    ).toEqual({ prixChip7: 0, delaiEnlevementJ: 0, quantite: 1, canalReception: null, avecFacture: false });
     expect(commandeUpdateSchema.parse({ quantite: "3", prixChip7: "1200,50" })).toEqual({
       quantite: 3,
       prixChip7: 1200.5,
     });
+  });
+
+  it("une commande ne peut pas être sans client : client vide ou nul refusé, absent inchangé", () => {
+    for (const clientId of [null, "", 0, -2, 1.5]) {
+      expect(Object.keys(erreur(commandeUpdateSchema, { clientId }).fieldErrors)).toEqual(["clientId"]);
+    }
+    expect(erreur(commandeUpdateSchema, { clientId: null }).error).toBe(
+      "Client obligatoire : toute commande est rattachée à un client"
+    );
+    expect(commandeUpdateSchema.parse({ clientId: "7" })).toEqual({ clientId: 7 });
   });
 
   it("le statut est transmis tel quel (la route refuse un changement hors procédure)", () => {
@@ -104,7 +113,7 @@ describe("commandeUpdateSchema (PUT /api/commandes/[id])", () => {
       quantite: "Quantité : nombre entier attendu",
       dateCommande: "Date de commande invalide",
       typeEntree: "Type d'entrée invalide (attendu : TRACE_FOURNI, MODELE_A_CONVERTIR)",
-      clientId: "Client : nombre attendu",
+      clientId: "Client obligatoire : toute commande est rattachée à un client",
       avecFacture: "Avec facture : oui / non attendu",
       observation: "Observation : texte attendu",
     });

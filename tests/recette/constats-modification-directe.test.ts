@@ -2,6 +2,7 @@
 //
 // DÉFAUTS NON CORRIGÉS (rapport de recette, lot 8-B). Chaque test décrit le comportement attendu et est marqué
 // `it.fails` : il passe tant que le défaut existe ; une fois le défaut corrigé, remplacer `it.fails` par `it`.
+// (Le défaut du client modifié avec un versement est corrigé : son test est devenu un `it`.)
 // (Même route : le type d'entrée cas A / cas B reste lui aussi modifiable après confirmation, par n'importe quel
 // utilisateur connecté, ce qui change les conditions de la procédure — cf. le constat sur les rôles, scénario 1.)
 
@@ -29,33 +30,33 @@ describe("Constats — modification directe d'une commande confirmée", () => {
   });
 
   // Constaté : « avec facture » se décoche sur une commande dont le devis accepté porte la TVA (200). Le montant dû
-  // reste le TTC, l'action « Émettre la facture » disparaît, « Facture émise » n'est plus une condition de clôture :
-  // la commande se clôture TVA comprise sans aucune facture.
+  // reste le TTC : la commande « sans facture » est encaissée TVA comprise.
   // Attendu : comme pour le prix (409 « Le montant vient du devis »), le régime de facturation ne change plus
   // une fois le devis soumis / accepté (ou alors par un avenant qui recalcule les montants).
+  // (Depuis que la facture s'émet à la demande une fois la commande soldée, « Facture émise » n'est plus une
+  // condition de clôture, quel que soit le régime.)
   describe("« avec facture » modifié après acceptation du devis", () => {
     let id: number;
     let statut: number;
 
     it("préparation : commande avec facture livrée (59 500 TTC), « avec facture » décoché", async () => {
       id = (await commandeAuJalon(clientA, "livree")).id;
-      expect((await etat(id)).conditions("cloturer")).toContain("Facture émise");
+      expect((await lireCommande(id)).avec_facture).toBe(true);
+      expect((await etat(id)).conditions("cloturer")).not.toContain("Facture émise");
       statut = (await modifierCommande(id, "administration", { avecFacture: false })).status;
       expect((await lireCommande(id)).prix_chip7).toBe(59500); // le montant dû reste TTC dans tous les cas
     });
 
-    it.fails("la modification est refusée : la facture reste exigée à la clôture", async () => {
+    it.fails("la modification est refusée : le régime de facturation suit le devis accepté", async () => {
       expect(statut).toBe(409);
       expect((await lireCommande(id)).avec_facture).toBe(true);
-      expect((await etat(id)).conditions("cloturer")).toContain("Facture émise");
     });
   });
 
-  // Constaté : le client d'une commande se change alors qu'un versement de l'ancien client lui est affecté (200) :
-  // le versement reste au nom de l'ancien client (créditeur de 20 000 DA, sans crédit disponible), le nouveau client
-  // doit la totalité alors que la commande affiche 20 000 DA versés.
-  // Attendu : les versements suivent la commande ou le changement est refusé — `changerClient` (lib/finances)
-  // fait exactement cela mais n'est appelé par aucune route.
+  // Corrigé avec le plafond de créance : le changement de client passe par `changerClient` (lib/finances) — les
+  // versements affectés suivent la commande, ou le changement est refusé (409) — et le crédit du nouveau client
+  // est contrôlé. (Avant : le versement restait au nom de l'ancien client, créditeur sans crédit disponible, et le
+  // nouveau client devait la totalité alors que la commande affichait 20 000 DA versés.)
   describe("client modifié alors que la commande a un versement", () => {
     let id: number;
     let statut: number;
@@ -67,7 +68,7 @@ describe("Constats — modification directe d'une commande confirmée", () => {
       expect((await lireCommande(id)).verse).toBe(20000);
     });
 
-    it.fails("les versements suivent la commande, ou le changement est refusé", async () => {
+    it("les versements suivent la commande, ou le changement est refusé", async () => {
       if (statut === 200) {
         expect((await financesClient(clientB)).solde).toMatchObject({ totalVerse: 20000, balance: 30000 });
       } else {

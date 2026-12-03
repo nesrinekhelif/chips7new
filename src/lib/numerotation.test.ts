@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SUITES, formaterCode, formaterNumero, lireCode, numeroDocument } from "./numerotation";
+import { formaterModele, modeleValide, SUITES, formaterCode, formaterNumero, lireCode, numeroDocument } from "./numerotation";
 
 describe("formaterCode", () => {
   it("5 chiffres / année sur 2 chiffres", () => {
@@ -19,6 +19,11 @@ describe("lireCode", () => {
     expect(lireCode(" 100000/27 ")).toEqual({ n: 100000, annee: 2027 });
   });
 
+  it("relit le nouveau format C12/2026 / D12/2026", () => {
+    expect(lireCode("C12/2026")).toEqual({ n: 12, annee: 2026 });
+    expect(lireCode("D1545/2027")).toEqual({ n: 1545, annee: 2027 });
+  });
+
   it("refuse les autres formats", () => {
     for (const v of ["1545/26", "01545/2026", "CMD-2026-001", "CMD-202609-0001", "", null, undefined]) {
       expect(lireCode(v)).toBeNull();
@@ -34,16 +39,32 @@ describe("lireCode", () => {
 describe("formaterNumero / numeroDocument", () => {
   it("le code commande n'a pas de préfixe, les autres suites si", () => {
     expect(SUITES.map((s) => formaterNumero(s, 2026, 12))).toEqual([
-      "00012/26",
-      "DEV 00012/26",
+      "C12/2026",
+      "D12/2026",
       "FAC 00012/26",
       "REC 00012/26",
+      "BL 00012/26",
     ]);
   });
 
   it("devis, OP et BL reprennent le code de leur commande", () => {
-    expect(numeroDocument("DEV", "01545/26")).toBe("DEV 01545/26");
-    expect(numeroDocument("OP", "01545/26")).toBe("OP 01545/26");
-    expect(numeroDocument("BL", "01545/26")).toBe("BL 01545/26");
+    expect(numeroDocument("DEV", "C12/2026")).toBe("D12/2026");
+    expect(numeroDocument("DEV", "01545/26")).toBe("D01545/26");
+    expect(numeroDocument("OP", "C12/2026")).toBe("OP C12/2026");
+    expect(numeroDocument("BL", "C12/2026")).toBe("BL C12/2026");
+  });
+});
+
+describe("modèle de numéro de facture", () => {
+  it("applique le modèle : numéro sur N chiffres, année sur 2 ou 4 chiffres", () => {
+    expect(formaterModele("FAC {NNNNN}/{AA}", 2026, 12)).toBe("FAC 00012/26");
+    expect(formaterModele("F-{AAAA}-{NNN}", 2026, 7)).toBe("F-2026-007");
+    expect(formaterModele("{N}/{AA}", 2026, 1234)).toBe("1234/26");
+  });
+
+  it("exige un jeton numéro et l'année", () => {
+    expect(modeleValide("FAC {NNNNN}/{AA}")).toBe(true);
+    expect(modeleValide("FAC {NNNNN}")).toBe(false);
+    expect(modeleValide("FAC /{AA}")).toBe(false);
   });
 });

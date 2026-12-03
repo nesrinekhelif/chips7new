@@ -1,4 +1,4 @@
-import type { Devis, DevisLigne, Prisma } from "@prisma/client";
+import type { Devis, DevisLigne, DevisLigneComposant, Prisma } from "@prisma/client";
 import { db } from "./db";
 import { DEVIS, devisModifiable, echeances, estDevisCourant, numeroDevis } from "./devis";
 import { getParametres } from "./parametres";
@@ -11,7 +11,12 @@ export const whereDevisCourant = {
   NOT: { avenant: true, statut: DEVIS.REFUSE },
 } satisfies Prisma.DevisWhereInput;
 
-type DevisAvecLignes = Devis & { lignes: DevisLigne[] };
+/** Lignes avec le détail des articles composés (à inclure dans toute lecture destinée au devis). */
+export const includeLignes = {
+  lignes: { orderBy: { id: "asc" }, include: { composants: { orderBy: { id: "asc" } } } },
+} satisfies Prisma.DevisInclude;
+
+type DevisAvecLignes = Devis & { lignes: (DevisLigne & { composants?: DevisLigneComposant[] })[] };
 
 /** Devis au format API : camelCase, décimaux en nombres, lignes, `modifiable`. */
 export function versDevisDTO(d: DevisAvecLignes) {
@@ -32,6 +37,15 @@ export function versDevisDTO(d: DevisAvecLignes) {
       quantite: l.quantite,
       prixUnitaire: Number(l.prixUnitaire),
       totalLigne: Number(l.totalLigne),
+      composants: (l.composants ?? []).map((c) => ({
+        id: c.id,
+        articleId: c.articleId,
+        designation: c.designation,
+        typeCalcul: c.typeCalcul,
+        quantite: c.quantite,
+        prixUnitaire: Number(c.prixUnitaire),
+        totalLigne: Number(c.totalLigne),
+      })),
     })),
     modifiable: devisModifiable(d.statut),
   };
@@ -39,19 +53,29 @@ export function versDevisDTO(d: DevisAvecLignes) {
 
 /** Réponse de GET / PUT /api/commandes/[id]/devis : versions, devis courant, paramètres, échéances. */
 export async function devisDeLaCommande(commandeId: number) {
-  const [versions, p] = await Promise.all([
+  const [versions, p, commande] = await Promise.all([
     db.devis.findMany({
       where: { commandeId },
       orderBy: { version: "desc" },
-      include: { lignes: { orderBy: { id: "asc" } } },
+      include: includeLignes,
     }),
     getParametres(),
+    db.commande.findUnique({
+      where: { id: commandeId },
+      select: { verse: true, client: { select: { nom: true, coefficientMarge: true } } },
+    }),
   ]);
   const courant = versions.find(estDevisCourant) ?? null;
 
   return {
     courant: courant ? versDevisDTO(courant) : null,
     versions: versions.map(versDevisDTO),
+    // Pré-remplissage d'un nouveau devis : coefficient de marge du client, avance déjà encaissée sur la commande
+    commande: {
+      clientNom: commande?.client?.nom ?? null,
+      coefficientClient: commande?.client?.coefficientMarge ?? null,
+      avance: Number(commande?.verse ?? 0),
+    },
     parametres: {
       tauxTva: p.tauxTva,
       validiteDevisJ: p.validiteDevisJ,
@@ -79,7 +103,10 @@ export async function creerNouvelleVersion(
   codeCommande: string,
   avenant?: { motif: string }
 ) {
-  const source = await tx.devis.findUniqueOrThrow({ where: { id: devisId }, include: { lignes: true } });
+  const source = await tx.devis.findUniqueOrThrow({
+    where: { id: devisId },
+    include: { lignes: { orderBy: { id: "asc" }, include: { composants: { orderBy: { id: "asc" } } } } },
+  });
   const derniere = await tx.devis.aggregate({ where: { commandeId: source.commandeId }, _max: { version: true } });
   const version = (derniere._max.version ?? source.version) + 1;
 
@@ -117,6 +144,16 @@ export async function creerNouvelleVersion(
           quantite: l.quantite,
           prixUnitaire: l.prixUnitaire,
           totalLigne: l.totalLigne,
+          composants: {
+            create: l.composants.map((c) => ({
+              articleId: c.articleId,
+              designation: c.designation,
+              typeCalcul: c.typeCalcul,
+              quantite: c.quantite,
+              prixUnitaire: c.prixUnitaire,
+              totalLigne: c.totalLigne,
+            })),
+          },
         })),
       },
     },

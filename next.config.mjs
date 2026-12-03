@@ -1,8 +1,52 @@
+const production = process.env.NODE_ENV === "production";
+
+// Origines MinIO / S3 (fichiers, aperçus, URLs signées) autorisées pour img/connect/frame
+const origineStockage = [process.env.MINIO_PUBLIC_ENDPOINT, process.env.MINIO_ENDPOINT, process.env.S3_ENDPOINT_URL]
+  .filter(Boolean)
+  .map((u) => {
+    try {
+      return new URL(u).origin;
+    } catch {
+      return null;
+    }
+  })
+  .filter(Boolean);
+const stockage = ["http://localhost:9000", ...origineStockage].join(" ");
+
+// 'unsafe-inline' : scripts d'amorçage de Next et styles de Tailwind/Radix ; 'unsafe-eval' seulement en développement (React refresh)
+const csp = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${production ? "" : " 'unsafe-eval'"}`,
+  "style-src 'self' 'unsafe-inline'",
+  `img-src 'self' data: blob: ${stockage}`,
+  "font-src 'self' data:",
+  `connect-src 'self' ${stockage}${production ? "" : " ws: wss:"}`,
+  `frame-src 'self' blob: ${stockage}`,
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join("; ");
+
+const entetesSecurite = [
+  { key: "Content-Security-Policy", value: csp },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+  ...(production
+    ? [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }]
+    : []),
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
   experimental: {
-    serverComponentsExternalPackages: ["@prisma/client", "bcryptjs", "xlsx"],
+    serverComponentsExternalPackages: ["@prisma/client", "bcryptjs", "exceljs"],
+  },
+  async headers() {
+    return [{ source: "/:path*", headers: entetesSecurite }];
   },
   // L'application a déménagé sous /app : on redirige les anciennes adresses (favoris)
   async redirects() {

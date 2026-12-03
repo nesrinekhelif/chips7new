@@ -17,10 +17,13 @@ import {
 
 const TYPES = [...TYPES_TRACE] as string[];
 
-/** Toutes les commandes ayant au moins un fichier de tracé archivé (une requête groupée, pas de N+1). */
-export async function chargerTraces(): Promise<TraceCommande[]> {
+/**
+ * Commandes ayant au moins un fichier de tracé archivé (une requête groupée, pas de N+1) ;
+ * `clientId` limite à un client (onglet Fichiers de la fiche client).
+ */
+export async function chargerTraces(clientId?: number): Promise<TraceCommande[]> {
   const rows = await db.commande.findMany({
-    where: { fichiers: { some: { type: { in: TYPES } } } },
+    where: { fichiers: { some: { type: { in: TYPES } } }, ...(clientId ? { clientId } : {}) },
     select: {
       id: true,
       numeroCommande: true,
@@ -89,6 +92,9 @@ export async function recommander(
     include: { fichiers: { where: { type: { in: TYPES } }, orderBy: { createdAt: "asc" } } },
   });
   if (!origine) throw new ErreurApi(404, "Commande introuvable");
+  if (origine.clientId === null) {
+    throw new ErreurApi(409, "Cette commande n'a pas de client : rattachez-la à un client avant de la recommander");
+  }
   if (!aUnTrace(origine.fichiers)) {
     throw new ErreurApi(409, "Aucun tracé archivé (tracé client ou converti) : cette commande ne peut pas être recommandée");
   }

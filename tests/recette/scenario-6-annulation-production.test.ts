@@ -6,6 +6,7 @@ import {
   agir,
   avancer,
   code,
+  codeCommande,
   commandeAuJalon,
   creances,
   creerClient,
@@ -26,7 +27,7 @@ import {
 describe("Scénario 6 — annulation en production avec acompte", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
   const MONTANT = 50000; // sans facture : HT
   const ACOMPTE = 20000;
 
@@ -146,7 +147,7 @@ describe("Scénario 6 — annulation en production avec acompte", () => {
 
   it("le crédit du client est utilisé pour régler sa commande suivante", async () => {
     const suivante = await commandeAuJalon(clientId, "confirmee", { avecFacture: false });
-    expect(suivante.numero).toBe(code(2));
+    expect(suivante.numero).toBe(codeCommande(2));
     expect((await financesClient(clientId)).solde).toMatchObject({ totalFacture: MONTANT, balance: MONTANT - ACOMPTE, nonAffecte: ACOMPTE });
 
     // « Payée » : le crédit est utilisé en priorité, seul le complément est encaissé

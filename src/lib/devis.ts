@@ -16,6 +16,16 @@ export type StatutDevis = (typeof DEVIS)[keyof typeof DEVIS];
 
 export const STATUTS_DEVIS: StatutDevis[] = Object.values(DEVIS);
 
+/** Statuts choisis directement depuis la liste des devis (« Remplacé » reste réservé aux nouvelles versions). */
+export const STATUTS_DEVIS_LIBRES = [
+  DEVIS.BROUILLON,
+  DEVIS.SOUMIS,
+  DEVIS.VALIDE,
+  DEVIS.ENVOYE,
+  DEVIS.ACCEPTE,
+  DEVIS.REFUSE,
+] as const;
+
 /** Seul un brouillon se modifie (lignes, coefficient, conditions). */
 export function devisModifiable(statut: string | null | undefined): boolean {
   return statut === DEVIS.BROUILLON;
@@ -76,9 +86,14 @@ export function calculerDevis({ lignes, coefficient, avecFacture, tauxTva }: Ent
 
 // ─────────────────────────── Numéro ───────────────────────────
 
-/** DEV 01545/26 (même format que numeroDocument), puis DEV 01545/26 v2 après négociation. */
+/** Numéro du devis d'une commande : même numéro, préfixe D (C12/2026 → D12/2026 ; ancien 01545/26 → D01545/26). */
+export function numeroDevisDeCommande(codeCommande: string): string {
+  return /^C\d/.test(codeCommande) ? `D${codeCommande.slice(1)}` : `D${codeCommande}`;
+}
+
+/** D12/2026 (numéro de la commande C12/2026), puis D12/2026 v2 après négociation. */
 export function numeroDevis(codeCommande: string, version = 1): string {
-  const base = `DEV ${codeCommande}`;
+  const base = numeroDevisDeCommande(codeCommande);
   return version > 1 ? `${base} v${version}` : base;
 }
 

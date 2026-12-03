@@ -16,6 +16,8 @@ type RawClientRow = {
   contour: string | null;
   modePaiement: string;
   coefficientMarge: number;
+  plafondCreance: unknown;
+  delaiPaiementJours: number | null;
   nbCommandes: bigint | number;
   totalPrix: unknown;
   totalVerse: unknown;
@@ -36,6 +38,8 @@ export default async function ClientsPage() {
              cl.contour,
              cl.mode_paiement AS "modePaiement",
              cl.coefficient_marge AS "coefficientMarge",
+             cl.plafond_creance AS "plafondCreance",
+             cl.delai_paiement_jours AS "delaiPaiementJours",
              COUNT(c.id) AS "nbCommandes",
              COALESCE(ROUND(SUM(c.prix_chip7)), 0) AS "totalPrix",
              COALESCE(ROUND(SUM(c.verse)), 0) AS "totalVerse",
@@ -61,13 +65,15 @@ export default async function ClientsPage() {
     contour: c.contour,
     modePaiement: c.modePaiement,
     coefficientMarge: Number(c.coefficientMarge),
+    plafondCreance: c.plafondCreance == null ? null : Number(c.plafondCreance),
+    delaiPaiementJours: c.delaiPaiementJours,
     nbCommandes: Number(c.nbCommandes),
     totalPrix: Number(c.totalPrix),
     totalVerse: Number(c.totalVerse),
     totalReste: Number(c.totalReste),
   }));
 
-  const isAdmin = (session?.user as any)?.role === "admin";
+  const isAdmin = session?.user?.role === "admin";
 
   return <ClientsView clients={clients} isAdmin={isAdmin} />;
 }

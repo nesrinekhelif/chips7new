@@ -5,12 +5,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
-  CheckCircle2, CircleDashed, Download, FileText, Loader2, Tag, Trash2, Upload,
+  CheckCircle2, CircleDashed, Download, Eye, FileText, Loader2, Tag, Trash2, Upload,
 } from "lucide-react";
 import { cn, formatBytes, formatDate } from "@/lib/utils";
 import { CAS_B, STATUTS } from "@/lib/workflow";
 import { TYPES_FICHIER, libelleTypeFichier, type TypeFichier } from "@/lib/fichiers";
 import { useToast } from "@/components/ui/toast";
+import { ApercuFichierDialog, apercuPossible, type FichierApercu } from "@/components/commandes/apercu-fichier-dialog";
 
 // ─────────────────────────── Contrat d'API (GET /api/commandes/[id]/fichiers) ───────────────────────────
 
@@ -158,6 +159,7 @@ export function FichiersPanel({
   const [filtre, setFiltre] = useState<string | null>(null);
   const [depot, setDepot] = useState(false);
   const [reclasse, setReclasse] = useState<number | null>(null);
+  const [apercu, setApercu] = useState<FichierApercu | null>(null);
 
   const compte: Record<string, number> = {};
   for (const f of fichiers) compte[typeDe(f)] = (compte[typeDe(f)] ?? 0) + 1;
@@ -392,6 +394,18 @@ export function FichiersPanel({
                     >
                       <Tag className="h-3.5 w-3.5" />
                     </Button>
+                    {apercuPossible(f.nom_original) && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8"
+                        title="Ouvrir le visualiseur"
+                        onClick={() => setApercu({ commandeId: commande.id, fichierId: f.id, nom: f.nom_original })}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Aperçu
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="icon"
@@ -419,6 +433,8 @@ export function FichiersPanel({
           </div>
         )}
       </CardContent>
+
+      <ApercuFichierDialog fichier={apercu} onClose={() => setApercu(null)} onDownload={telecharger} />
     </Card>
   );
 }

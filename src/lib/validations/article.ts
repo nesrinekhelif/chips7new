@@ -14,6 +14,17 @@ const designation = z
 const prixUnitaire = nombre("Prix unitaire").min(0, "Prix unitaire : montant négatif refusé");
 const seuilAlerte = nombre("Seuil d'alerte").min(0, "Seuil d'alerte : valeur négative refusée");
 
+/** Composition d'un article composé (contrôles métier : lib/articles-composes). */
+const composants = z
+  .array(
+    z.object({
+      composantId: z.coerce.number({ invalid_type_error: "Composant invalide" }).int().positive("Composant invalide"),
+      quantite: z.coerce.number({ invalid_type_error: "Quantité de composant invalide" }).finite(),
+    }),
+    { invalid_type_error: "Composants : liste attendue" }
+  )
+  .optional();
+
 /** Création : désignation obligatoire ; valeurs par défaut du formulaire pour le reste. */
 export const articleCreationSchema = objet({
   designation,
@@ -34,6 +45,11 @@ export const articleCreationSchema = objet({
   ),
   // Absent / "" / 0 : pas de seuil
   seuilAlerte: saisieNombre(seuilAlerte.nullish().transform((v) => v || null)),
+  // Article composé : son prix est calculé depuis `composants` (le prix saisi est ignoré)
+  compose: booleen("Article composé")
+    .nullish()
+    .transform((v) => Boolean(v)),
+  composants,
 });
 
 /** Modification : seuls les champs présents sont modifiés (absent = inchangé). */
@@ -68,4 +84,6 @@ export const articleUpdateSchema = objet({
       .transform((v) => (v === undefined ? undefined : v ?? 0))
   ),
   motifMouvement: texteFacultatif("Motif du mouvement"),
+  compose: booleenOuAbsent("Article composé"),
+  composants,
 });

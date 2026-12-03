@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Card, CardContent, CardHeader, CardTitle,
+  Card, CardContent, CardHeader, CardTitle, CartesRepliables,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,14 +15,20 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
 import {
-  ArrowLeft, ArrowRight, CheckCircle, XCircle, History, Wallet, Repeat,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  ArrowLeft, ArrowRight, CheckCircle, XCircle, History, Wallet, Repeat, Pencil, Download,
+  FileText, MoreHorizontal, Printer, Receipt, Truck,
 } from "lucide-react";
 import {
   formatDA, formatDate, STATUT_BADGE,
 } from "@/lib/utils";
 import { CAS_B } from "@/lib/workflow";
 import type { DocumentDTO, TentativeDTO } from "@/lib/documents";
-import { ProcedurePanel } from "@/components/commandes/procedure-panel";
+import {
+  ProcedurePanel, actionPrincipale, devisAPreparer, type EtatProcedure,
+} from "@/components/commandes/procedure-panel";
 import { DevisPanel } from "@/components/commandes/devis-panel";
 import { FichiersPanel, type FichierEntry } from "@/components/commandes/fichiers-panel";
 import { DocumentsPanel } from "@/components/commandes/documents-panel";
@@ -30,9 +36,15 @@ import { LogistiquePanel } from "@/components/commandes/logistique-panel";
 import { FinancePanel } from "@/components/commandes/finance-panel";
 import { ArchivePanel } from "@/components/commandes/archive-panel";
 import { useToast } from "@/components/ui/toast";
-import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
+import { cheminImpression } from "@/components/impression/lien-impression";
 import { RecommanderDialog, usePeutRecommander } from "@/components/traces/recommander-dialog";
 import { aUnTrace } from "@/lib/traces";
+import { MODES } from "@/lib/modes";
+
+// Fichiers venant du client ou du technique (déposés à la création : type « AUTRE ») ; hors production et preuves
+const FICHIERS_CLIENT = ["TRACE_CLIENT", "MODELE", "AUTRE"];
+// Fichiers produits par la société (tracé converti, fichier machine)
+const FICHIERS_SOCIETE = ["TRACE_CONVERTI", "FICHIER_MACHINE"];
 
 interface CommandeDetail {
   id: number;
@@ -143,6 +155,10 @@ export default function CommandeDetailPage() {
   const [devisRefresh, setDevisRefresh] = useState(0);
   // Incrémenté à chaque rechargement de la fiche (action, paiement, fichier) : le bloc Finance se recharge
   const [financeRefresh, setFinanceRefresh] = useState(0);
+  // État de la procédure (remonté par le panneau) : bouton principal de l'en-tête
+  const [etatProcedure, setEtatProcedure] = useState<EtatProcedure | null>(null);
+  // Facture active (remontée par le bloc Finance) : lien d'impression dans le menu « ⋯ »
+  const [facture, setFacture] = useState<{ id: number; numero: string } | null>(null);
 
   const load = useCallback(async () => {
     const [cmdRes, fichRes, docRes] = await Promise.all([
@@ -177,15 +193,53 @@ export default function CommandeDetailPage() {
     if (id) load();
   }, [id, load]);
 
-  async function handleSolder() {
+  // Arrivée depuis « Ma file » (?retour=file&action=… ou &section=…) : lue une fois au montage
+  const [depuisFile, setDepuisFile] = useState(false);
+  const [actionInitiale, setActionInitiale] = useState<string | null>(null);
+  const [section, setSection] = useState<string | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    setDepuisFile(q.get("retour") === "file");
+    setActionInitiale(q.get("action"));
+    setSection(q.get("section"));
+  }, []);
+  const oublierAction = useCallback(() => setActionInitiale(null), []);
+
+  // Défilement vers la section demandée, une fois la fiche affichée
+  useEffect(() => {
+    if (loading || !section) return;
+    const t = setTimeout(
+      () => document.getElementById(`section-${section}`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      300
+    );
+    return () => clearTimeout(t);
+  }, [loading, section]);
+
+  // Bouton de l'en-tête : défile jusqu'à la section et l'ouvre
+  function allerA(cible: string) {
+    setSection(cible);
+    document.getElementById(`section-${cible}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // Action de procédure faite : retour à « Ma file » s'il ne reste rien à traiter sur cette commande
+  async function apresAction() {
+    load();
+    setDevisRefresh((v) => v + 1);
+    if (!depuisFile) return;
+    const res = await fetch(`/api/file?commande=${id}&compte=1`).catch(() => null);
+    const data = res?.ok ? await res.json().catch(() => null) : null;
+    if (data?.total === 0) router.push("/app/file");
+  }
+
+  async function handleSolder(mode: string, reference: string) {
     const res = await fetch(`/api/commandes/${id}/paiement`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "solder" }),
+      body: JSON.stringify({ action: "solder", mode, reference: reference.trim() || undefined }),
     });
     const data = await res.json();
     if (res.ok) {
-      toast({ title: "Commande soldee", description: data.message, variant: "success" });
+      toast({ title: "Commande soldée", description: data.message, variant: "success" });
       setShowPaiement(false);
       load();
     } else {
@@ -201,12 +255,19 @@ export default function CommandeDetailPage() {
     });
     const data = await res.json();
     if (res.ok) {
-      toast({ title: "Commande remise en non payee", variant: "success" });
+      toast({ title: "Commande remise en non payée", variant: "success" });
       setShowPaiement(false);
       load();
     } else {
       toast({ title: "Erreur", description: data.error, variant: "error" });
     }
+  }
+
+  async function telechargerTrace(fichierId: number) {
+    const res = await fetch(`/api/commandes/${id}/fichiers/${fichierId}`);
+    const data = await res.json().catch(() => ({}));
+    if (data.url) window.open(data.url, "_blank");
+    else toast({ title: "Téléchargement impossible", description: data.error, variant: "error" });
   }
 
   // Fichiers modifiés : fiche + conditions de la procédure rechargées
@@ -238,13 +299,126 @@ export default function CommandeDetailPage() {
   // Recommande rapide (11b) : seulement si un tracé de référence est archivé
   const recommandable = peutRecommander && aUnTrace(fichiers);
   const recommandes = Array.isArray(commande.recommandes) ? commande.recommandes : [];
+  const casB = commande.type_entree === CAS_B;
+  // Date de chaque étape de la procédure, affichée sous la frise
+  const jour = (d: string | null) => (d ? formatDate(d) : null);
+  const datesEtapes: Record<number, string | null> = {
+    1: jour(commande.date_commande),
+    2: jour(commande.devis_valide_le),
+    3: jour(commande.date_devis_envoye),
+    4: jour(commande.date_confirmation),
+    5: jour(casB ? commande.trace_valide_client_le ?? commande.trace_valide_le : commande.trace_valide_le),
+    6: jour(commande.date_fin_production ?? commande.date_production),
+    7: jour(commande.date_recuperation),
+    8: jour(commande.date_logistique),
+    9: jour(commande.mode_reception === "LIVRAISON" ? commande.date_expedition : commande.date_livraison),
+    10: jour(commande.date_livraison),
+    11: jour(commande.date_cloture),
+  };
+
+  // Bouton principal de l'en-tête : la prochaine action faisable de la procédure
+  const principale = etatProcedure ? actionPrincipale(etatProcedure) : null;
+  const faisable = !!principale && principale.autorise && principale.conditions.every((c) => c.ok);
+  let boutonPrincipal: React.ReactNode = null;
+  if (etatProcedure && devisAPreparer(etatProcedure)) {
+    boutonPrincipal = (
+      <Button size="sm" onClick={() => allerA("devis")}>
+        <FileText className="h-4 w-4" />
+        Préparer le devis
+      </Button>
+    );
+  } else if (principale?.id === "emettre_bl" && principale.autorise) {
+    boutonPrincipal = (
+      <Button size="sm" asChild>
+        <Link href={`/app/livraisons?commande=${commande.id}`}>
+          <Truck className="h-4 w-4" />
+          Créer le bon de livraison
+        </Link>
+      </Button>
+    );
+  } else if (principale && faisable) {
+    boutonPrincipal = (
+      <Button
+        size="sm"
+        variant={principale.variante === "destructive" ? "destructive" : "default"}
+        onClick={() => setActionInitiale(principale.id)}
+      >
+        {principale.label}
+      </Button>
+    );
+  }
+
+  // Bouton « Facture » : PDF de la facture active, sinon émission (commande soldée, rôle finance / gérant)
+  const emettreFacture = etatProcedure?.actions.find((a) => a.id === "emettre_facture") ?? null;
+  const conditionManquante = emettreFacture?.conditions.find((c) => !c.ok);
+  let boutonFacture: React.ReactNode = null;
+  if (facture) {
+    boutonFacture = (
+      <Button variant="outline" size="sm" asChild>
+        <a
+          href={cheminImpression.facture(facture.id)}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Imprimer ou enregistrer ${facture.numero} en PDF`}
+        >
+          <Receipt className="h-4 w-4" />
+          {facture.numero} · PDF
+        </a>
+      </Button>
+    );
+  } else if (emettreFacture && principale?.id === "emettre_facture" && boutonPrincipal) {
+    // L'émission est déjà l'action principale : un seul bouton, avec l'icône facture
+    boutonPrincipal = (
+      <Button size="sm" onClick={() => setActionInitiale(emettreFacture.id)}>
+        <Receipt className="h-4 w-4" />
+        Émettre la facture
+      </Button>
+    );
+  } else if (emettreFacture) {
+    const raison = !emettreFacture.autorise
+      ? "Votre rôle ne permet pas cette action"
+      : conditionManquante
+        ? `Condition manquante : ${conditionManquante.label}`
+        : undefined;
+    // Infobulle portée par l'enveloppe : un bouton désactivé ne reçoit pas le survol
+    boutonFacture = (
+      <span title={raison}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={!!raison}
+          onClick={() => setActionInitiale(emettreFacture.id)}
+        >
+          <Receipt className="h-4 w-4" />
+          Émettre la facture
+        </Button>
+      </span>
+    );
+  }
+
+  const boutonPaiement = solde ? (
+    <Button variant="outline" size="sm" className="text-amber-600" onClick={() => setShowPaiement(true)}>
+      <XCircle className="h-4 w-4" />
+      Remettre impayé
+    </Button>
+  ) : (
+    <Button variant="outline" size="sm" onClick={() => setShowPaiement(true)}>
+      <CheckCircle className="h-4 w-4" />
+      Marquer payée
+    </Button>
+  );
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => router.push("/app/commandes")}>
+          <Button
+            variant="ghost"
+            size="icon"
+            title={depuisFile ? "Retour à Ma file" : "Retour aux commandes"}
+            onClick={() => router.push(depuisFile ? "/app/file" : "/app/commandes")}
+          >
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div>
@@ -292,30 +466,46 @@ export default function CommandeDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap justify-end gap-2">
-          {recommandable && (
-            <Button variant="outline" size="sm" onClick={() => setShowRecommande(true)}>
-              <Repeat className="h-4 w-4" />
-              Recommander
-            </Button>
-          )}
-          <LienImpression
-            href={cheminImpression.reception(commande.id)}
-            titre="Imprimer la fiche de réception"
-            className="h-9"
-          >
-            Fiche de réception
-          </LienImpression>
-          {solde ? (
-            <Button variant="outline" size="sm" className="text-amber-600" onClick={() => setShowPaiement(true)}>
-              <XCircle className="h-4 w-4" />
-              Remettre impaye
-            </Button>
-          ) : (
-            <Button size="sm" onClick={() => setShowPaiement(true)}>
-              <CheckCircle className="h-4 w-4" />
-              Marquer payee
-            </Button>
-          )}
+          {boutonFacture}
+          {boutonPrincipal}
+          {/* Non modal : le menu se ferme proprement avant l'ouverture d'une boîte de dialogue */}
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm" aria-label="Autres actions" title="Autres actions">
+                <MoreHorizontal className="h-4 w-4" />
+                {!boutonPrincipal && "Actions"}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuItem asChild>
+                <Link href={`/app/commandes/${commande.id}/modifier`}>
+                  <Pencil className="h-4 w-4" />
+                  Modifier
+                </Link>
+              </DropdownMenuItem>
+              {recommandable && (
+                <DropdownMenuItem onSelect={() => setShowRecommande(true)}>
+                  <Repeat className="h-4 w-4" />
+                  Recommander
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <a href={cheminImpression.reception(commande.id)} target="_blank" rel="noopener noreferrer">
+                  <Printer className="h-4 w-4" />
+                  Fiche de réception
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => setShowPaiement(true)}
+                className={solde ? "text-amber-600" : undefined}
+              >
+                {solde ? <XCircle className="h-4 w-4" /> : <CheckCircle className="h-4 w-4" />}
+                {solde ? "Remettre impayé" : "Marquer payée"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -337,7 +527,7 @@ export default function CommandeDetailPage() {
         </Card>
         <Card>
           <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">Verse</p>
+            <p className="text-xs text-muted-foreground">Versé</p>
             <p className="text-xl font-bold text-green-600">{formatDA(commande.verse, 0)}</p>
           </CardContent>
         </Card>
@@ -351,7 +541,7 @@ export default function CommandeDetailPage() {
         </Card>
         <Card>
           <CardContent className="p-4">
-            <p className="text-xs text-muted-foreground">Delai enlev.</p>
+            <p className="text-xs text-muted-foreground">Délai d'enlèvement</p>
             <p className="text-xl font-bold">{commande.delai_enlevement_j}j</p>
           </CardContent>
         </Card>
@@ -364,32 +554,69 @@ export default function CommandeDetailPage() {
         </div>
       )}
 
-      <ProcedurePanel
-        key={version}
-        commandeId={id}
-        onChange={() => {
-          load();
-          setDevisRefresh((v) => v + 1);
-        }}
-      />
+      {/* Sections repliées par défaut pour alléger la fiche ; celle visée par « Ma file » s'ouvre */}
+      <CartesRepliables>
+      {/* Les sections portent un identifiant : « Ma file » y renvoie (?section=…) */}
+      {/* La procédure reste ouverte : c'est elle qui fait avancer la commande */}
+      <CartesRepliables ouvertes>
+      <div id="section-procedure" className="scroll-mt-20 empty:hidden">
+        <ProcedurePanel
+          key={version}
+          commandeId={id}
+          onChange={apresAction}
+          actionInitiale={actionInitiale}
+          onActionInitialeLue={oublierAction}
+          onEtat={setEtatProcedure}
+          dates={datesEtapes}
+        />
+      </div>
+      </CartesRepliables>
 
-      <DevisPanel
-        commande={commande}
-        refresh={devisRefresh}
-        onSaved={() => setVersion((v) => v + 1)}
-      />
+      <CartesRepliables ouvertes={section === "devis"}>
+      <div id="section-devis" className="scroll-mt-20 empty:hidden">
+        <DevisPanel
+          commande={commande}
+          refresh={devisRefresh}
+          onSaved={() => setVersion((v) => v + 1)}
+          onAction={setActionInitiale}
+        />
+      </div>
+      </CartesRepliables>
 
-      <FinancePanel commande={commande} refresh={financeRefresh} />
+      <CartesRepliables ouvertes={section === "finance"}>
+      <div id="section-finance" className="scroll-mt-20 empty:hidden">
+        <FinancePanel
+          commande={commande}
+          refresh={financeRefresh}
+          actions={boutonPaiement}
+          onFacture={setFacture}
+        />
+      </div>
+      </CartesRepliables>
 
-      <div className="grid md:grid-cols-2 gap-6">
+      <div className="grid md:grid-cols-2 gap-6 items-start">
         {/* Technical details */}
         <Card className="cmyk-border-top">
           <CardHeader>
-            <CardTitle>Details techniques</CardTitle>
+            <CardTitle>Détails techniques</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <div className="grid grid-cols-2 gap-3">
               <div><span className="text-muted-foreground">Fichier:</span> {commande.nom_fichier}</div>
+              {fichiers
+                .filter((f) => FICHIERS_CLIENT.includes(f.type || "AUTRE") || FICHIERS_SOCIETE.includes(f.type ?? ""))
+                .map((f) => (
+                  <div key={f.id} className="col-span-2 flex items-center gap-2">
+                    <span className="shrink-0 text-muted-foreground">
+                      {FICHIERS_SOCIETE.includes(f.type ?? "") ? "Fichier société:" : "Fichier client:"}
+                    </span>
+                    <span className="min-w-0 truncate" title={f.nom_original}>{f.nom_original}</span>
+                    <Button variant="outline" size="sm" className="h-7 shrink-0" onClick={() => telechargerTrace(f.id)}>
+                      <Download className="h-3.5 w-3.5" />
+                      Télécharger
+                    </Button>
+                  </div>
+                ))}
               {commande.code_fichier && (
                 <div><span className="text-muted-foreground">Code fichier:</span> <span className="font-mono">{commande.code_fichier}</span></div>
               )}
@@ -400,11 +627,11 @@ export default function CommandeDetailPage() {
               <div><span className="text-muted-foreground">Type machine:</span> {commande.type_machine || "—"}</div>
               <div><span className="text-muted-foreground">Longueur:</span> {commande.longueur_mm ? `${commande.longueur_mm} mm` : "—"}</div>
               <div><span className="text-muted-foreground">Largeur:</span> {commande.largeur_mm ? `${commande.largeur_mm} mm` : "—"}</div>
-              <div><span className="text-muted-foreground">Surface:</span> {commande.surface_m2 ? `${commande.surface_m2} m2` : "—"}</div>
+              <div><span className="text-muted-foreground">Surface:</span> {commande.surface_m2 ? `${commande.surface_m2} m²` : "—"}</div>
               <div><span className="text-muted-foreground">Effet miroir:</span> {commande.effet_miroir ? "Oui" : "Non"}</div>
             </div>
             <div className="border-t pt-3">
-              <p className="font-medium mb-2">Metrages</p>
+              <p className="font-medium mb-2">Métrages</p>
               <div className="grid grid-cols-3 gap-2 text-xs">
                 <div>Coupant: {commande.metrage_coupant_mm} mm</div>
                 <div>Rainant: {commande.metrage_rainant_mm} mm</div>
@@ -420,7 +647,7 @@ export default function CommandeDetailPage() {
                 <p className="text-muted-foreground">{commande.observation}</p>
               </div>
             )}
-            {commande.type_entree === CAS_B && commande.demande_trace_le && (
+            {casB && commande.demande_trace_le && (
               <div className="border-t pt-3 text-sm">
                 <p className="font-medium">Demande de conception du tracé</p>
                 <p className="text-xs text-muted-foreground">
@@ -430,44 +657,22 @@ export default function CommandeDetailPage() {
                 {commande.demande_trace_note && <p className="mt-1 whitespace-pre-wrap">{commande.demande_trace_note}</p>}
               </div>
             )}
-            {/* Timeline dates */}
-            <div className="border-t pt-3">
-              <p className="font-medium mb-2">Timeline</p>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                <div>Réception: {formatDate(commande.date_commande)}</div>
-                <div>Devis validé: {formatDate(commande.devis_valide_le)}</div>
-                <div>Devis envoyé: {formatDate(commande.date_devis_envoye)}</div>
-                <div>Confirmée: {formatDate(commande.date_confirmation)}</div>
-                <div>Tracé validé: {formatDate(commande.trace_valide_le)}</div>
-                {commande.type_entree === CAS_B && (
-                  <div>Tracé demandé: {formatDate(commande.demande_trace_le)}</div>
-                )}
-                {commande.type_entree === CAS_B && (
-                  <div>Tracé validé client: {formatDate(commande.trace_valide_client_le)}</div>
-                )}
-                <div>Début production: {formatDate(commande.date_production)}</div>
-                <div>Fin production: {formatDate(commande.date_fin_production)}</div>
-                <div>Transfert admin: {formatDate(commande.date_recuperation)}</div>
-                <div>BL émis: {formatDate(commande.date_logistique)}</div>
-                {commande.mode_reception === "LIVRAISON" && (
-                  <div>Expédiée: {formatDate(commande.date_expedition)}</div>
-                )}
-                <div>Livrée: {formatDate(commande.date_livraison)}</div>
-                <div>Clôturée: {formatDate(commande.date_cloture)}</div>
+            {commande.preuve_confirmation && (
+              <div className="border-t pt-3 text-xs text-muted-foreground">
+                Preuve de confirmation : {commande.preuve_confirmation}
               </div>
-              {commande.preuve_confirmation && (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Preuve de confirmation : {commande.preuve_confirmation}
-                </p>
-              )}
-            </div>
+            )}
           </CardContent>
         </Card>
 
-        <FichiersPanel commande={commande} fichiers={fichiers} onChange={fichiersModifies} />
+        <CartesRepliables ouvertes={section === "fichiers"}>
+        <div id="section-fichiers" className="scroll-mt-20">
+          <FichiersPanel commande={commande} fichiers={fichiers} onChange={fichiersModifies} />
+        </div>
+        </CartesRepliables>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-6">
+      <div className="grid md:grid-cols-2 gap-6 items-start">
         <LogistiquePanel commande={commande} tentatives={tentatives} />
         <DocumentsPanel documents={documents} erreur={erreurDocuments} />
       </div>
@@ -519,6 +724,7 @@ export default function CommandeDetailPage() {
           )}
         </CardContent>
       </Card>
+      </CartesRepliables>
 
       {/* Payment dialog */}
       <PaiementDialog
@@ -547,12 +753,19 @@ function PaiementDialog({ open, solde, reste, onClose, onSolder, onDetacher }: {
   solde: boolean;
   reste: number;
   onClose: () => void;
-  onSolder: () => void;
+  onSolder: (mode: string, reference: string) => void;
   onDetacher: (motif: string) => void;
 }) {
   const [motif, setMotif] = useState("");
-  const [mode, setMode] = useState("Especes");
+  const [mode, setMode] = useState<string>(MODES[0]);
   const [reference, setReference] = useState("");
+  // Chaque ouverture repart d'une saisie vierge
+  useEffect(() => {
+    if (!open) return;
+    setMotif("");
+    setMode(MODES[0]);
+    setReference("");
+  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -560,16 +773,16 @@ function PaiementDialog({ open, solde, reste, onClose, onSolder, onDetacher }: {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Wallet className="h-5 w-5" />
-            {solde ? "Remettre en non payee" : "Marquer comme payee"}
+            {solde ? "Remettre en non payée" : "Marquer comme payée"}
           </DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 py-2">
           {!solde ? (
             <>
               <div className="rounded-md bg-muted p-3 text-sm">
-                <p className="text-muted-foreground">Reste a payer: <span className="font-bold text-destructive">{formatDA(reste, 0)}</span></p>
+                <p className="text-muted-foreground">Reste à payer : <span className="font-bold text-destructive">{formatDA(reste, 0)}</span></p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Un versement sera enregistre et affecte a cette commande. Le credit client sera utilise en priorite.
+                  Un versement sera enregistré et affecté à cette commande. Le crédit client sera utilisé en priorité.
                 </p>
               </div>
               <div className="space-y-2">
@@ -577,17 +790,16 @@ function PaiementDialog({ open, solde, reste, onClose, onSolder, onDetacher }: {
                 <select
                   value={mode}
                   onChange={(e) => setMode(e.target.value)}
-                  className="flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm"
+                  className="flex h-11 w-full rounded-md border border-input bg-background px-3 text-sm"
                 >
-                  <option value="Especes">Espece</option>
-                  <option value="Cheque">Cheque</option>
-                  <option value="Virement">Virement</option>
-                  <option value="Autre">Autre</option>
+                  {MODES.map((m) => (
+                    <option key={m} value={m}>{m}</option>
+                  ))}
                 </select>
               </div>
               <div className="space-y-2">
-                <Label>Reference (optionnel)</Label>
-                <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="N° cheque, etc." />
+                <Label>Référence (optionnel)</Label>
+                <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="N° de chèque, de virement…" />
               </div>
             </>
           ) : (
@@ -597,7 +809,7 @@ function PaiementDialog({ open, solde, reste, onClose, onSolder, onDetacher }: {
                 value={motif}
                 onChange={(e) => setMotif(e.target.value)}
                 rows={3}
-                placeholder="Raison de la remise en non payee..."
+                placeholder="Raison de la remise en non payée…"
               />
             </div>
           )}
@@ -614,9 +826,9 @@ function PaiementDialog({ open, solde, reste, onClose, onSolder, onDetacher }: {
               Confirmer
             </Button>
           ) : (
-            <Button onClick={onSolder}>
+            <Button onClick={() => onSolder(mode, reference)}>
               <CheckCircle className="h-4 w-4" />
-              Marquer payee ({formatDA(reste, 0)})
+              Marquer payée ({formatDA(reste, 0)})
             </Button>
           )}
         </DialogFooter>

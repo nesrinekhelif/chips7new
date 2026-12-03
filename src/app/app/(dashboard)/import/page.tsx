@@ -16,6 +16,8 @@ interface ImportResult {
   maj: number;
   ignore: number;
   clientsCrees: number;
+  /** Lignes ignorées faute de nom de client (toute commande a un client). */
+  sansClient?: number;
   annee: number;
   message: string;
 }
@@ -208,6 +210,9 @@ export default function ImportPage() {
               <Badge variant="default">Annee: {result.annee}</Badge>
               {result.clientsCrees > 0 && (
                 <Badge variant="success">{result.clientsCrees} client(s) cree(s)</Badge>
+              )}
+              {(result.sansClient ?? 0) > 0 && (
+                <Badge variant="warning">{result.sansClient} ligne(s) sans client</Badge>
               )}
               <Badge variant="neutral">Log #{result.logId}</Badge>
             </div>

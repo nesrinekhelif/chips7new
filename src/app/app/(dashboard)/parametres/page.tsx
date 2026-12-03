@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Building2, Cog, FileText, Frame, Layers, Loader2, Lock, Save, Settings } from "lucide-react";
+import { Building2, Cog, FileText, Frame, Inbox, Layers, Loader2, Lock, Receipt, Save, Settings } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import { useToast } from "@/components/ui/toast";
 import { ListeCard } from "@/components/parametres/liste-card";
@@ -19,11 +19,14 @@ interface Parametres {
   validiteDevisJ: number;
   delaiEnvoiDevisH: number;
   acomptePctDefaut: number;
+  delaiMaxEtapeJ: number;
   raisonSociale: string;
   adresse: string | null;
   telephone: string | null;
   email: string | null;
   identifiantFiscal: string | null;
+  factureModele: string;
+  factureNumeroDepart: number;
   updatedAt?: string;
 }
 
@@ -34,11 +37,14 @@ const VIDE: Formulaire = {
   validiteDevisJ: "",
   delaiEnvoiDevisH: "",
   acomptePctDefaut: "",
+  delaiMaxEtapeJ: "",
   raisonSociale: "",
   adresse: "",
   telephone: "",
   email: "",
   identifiantFiscal: "",
+  factureModele: "",
+  factureNumeroDepart: "",
 };
 
 function versFormulaire(p: Parametres): Formulaire {
@@ -47,11 +53,14 @@ function versFormulaire(p: Parametres): Formulaire {
     validiteDevisJ: String(p.validiteDevisJ ?? ""),
     delaiEnvoiDevisH: String(p.delaiEnvoiDevisH ?? ""),
     acomptePctDefaut: String(p.acomptePctDefaut ?? 0),
+    delaiMaxEtapeJ: String(p.delaiMaxEtapeJ ?? 2),
     raisonSociale: p.raisonSociale ?? "",
     adresse: p.adresse ?? "",
     telephone: p.telephone ?? "",
     email: p.email ?? "",
     identifiantFiscal: p.identifiantFiscal ?? "",
+    factureModele: p.factureModele ?? "FAC {NNNNN}/{AA}",
+    factureNumeroDepart: String(p.factureNumeroDepart ?? 1),
   };
 }
 
@@ -96,6 +105,8 @@ export default function ParametresPage() {
         validiteDevisJ: Number(form.validiteDevisJ),
         delaiEnvoiDevisH: Number(form.delaiEnvoiDevisH),
         acomptePctDefaut: Number(form.acomptePctDefaut || 0),
+        delaiMaxEtapeJ: Number(form.delaiMaxEtapeJ || 2),
+        factureNumeroDepart: Number(form.factureNumeroDepart || 1),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -227,6 +238,50 @@ export default function ParametresPage() {
             <div className="sm:col-span-2">
               {champ("identifiantFiscal", "Identifiant fiscal (NIF)")}
             </div>
+          </CardContent>
+        </Card>
+
+        <Card className="cmyk-border-top">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Receipt className="h-5 w-5" />
+              Factures
+            </CardTitle>
+            <CardDescription>Numérotation des factures émises une fois la commande soldée</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              {champ(
+                "factureModele",
+                "Modèle du N° de facture",
+                { required: true, maxLength: 60, className: "font-mono" },
+                "{NNNNN} = numéro (autant de N que de chiffres), {AA} = année sur 2 chiffres, {AAAA} = année complète. Ex. « FAC {NNNNN}/{AA} » donne FAC 00012/26."
+              )}
+            </div>
+            {champ(
+              "factureNumeroDepart",
+              "Numéro de départ",
+              { type: "number", min: 1, step: 1, required: true },
+              "Le prochain numéro attribué ne sera jamais inférieur à cette valeur (le compteur repart à chaque année)."
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="cmyk-border-top">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Inbox className="h-5 w-5" />
+              Ma file
+            </CardTitle>
+            <CardDescription>Signalement des commandes en retard dans la file de travail</CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            {champ(
+              "delaiMaxEtapeJ",
+              "Délai maximal par étape (jours)",
+              { type: "number", min: 1, max: 60, step: 1, required: true },
+              "Sans action au-delà, la commande passe en retard. L'envoi et la validité du devis, et le délai de production, gardent leur propre délai."
+            )}
           </CardContent>
         </Card>
 

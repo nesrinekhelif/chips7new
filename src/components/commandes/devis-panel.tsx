@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, CarteEnChargement } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -12,11 +12,12 @@ import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
 import {
-  AlertTriangle, Clock, FilePen, FileText, History, Info, Loader2, Lock, Plus, Save, Trash2,
+  AlertTriangle, Clock, FilePen, FileText, History, Info, Layers, Loader2, Lock, Plus, Save, Trash2,
 } from "lucide-react";
 import { cn, formatDA, formatDate } from "@/lib/utils";
 import { CAS_B, STATUTS } from "@/lib/workflow";
 import { DEVIS, arrondi2, calculerDevis, estAvenantEnCours, totalLigne } from "@/lib/devis";
+import { prixCompose } from "@/lib/articles-composes";
 import { useToast } from "@/components/ui/toast";
 import { LienImpression, cheminImpression } from "@/components/impression/lien-impression";
 
@@ -30,6 +31,8 @@ export interface DevisLigneDTO {
   quantite: number;
   prixUnitaire: number;
   totalLigne: number;
+  /** Article composé : détail interne (le devis client n'affiche que la ligne). */
+  composants?: Omit<DevisLigneDTO, "composants">[];
 }
 
 export interface DevisDTO {
@@ -78,6 +81,8 @@ export interface ReponseDevis {
   versions: DevisDTO[];
   parametres: { tauxTva: number; validiteDevisJ: number; delaiEnvoiDevisH: number; acomptePctDefaut: number };
   echeances: EcheancesDevis | null;
+  /** Coefficient de marge du client et avance déjà encaissée sur la commande. */
+  commande?: { clientNom: string | null; coefficientClient: number | null; avance: number };
 }
 
 // ─────────────────────────── Libellés partagés ───────────────────────────
@@ -117,15 +122,23 @@ interface Article {
   type_calcul: string;
   prixUnitaire: number;
   actif: boolean;
+  compose?: boolean;
+  /** Composants proposés d'un article composé (quantité de départ, 0 = à saisir). */
+  composants?: { composantId: number; quantite: number; designation: string; typeCalcul: string; prixUnitaire: number }[];
 }
 
-interface LigneForm {
+interface ComposantForm {
   cle: string;
   articleId: number | null;
   designation: string;
   typeCalcul: string;
   quantite: string;
   prixUnitaire: string;
+}
+
+interface LigneForm extends ComposantForm {
+  /** Article composé : composants et quantités de ce devis (null = ligne simple). */
+  composants: ComposantForm[] | null;
 }
 
 interface Form {
@@ -160,11 +173,12 @@ const num = (s: string) => {
 let compteurCle = 0;
 const nouvelleCle = () => `l${++compteurCle}`;
 
-function formDepuis(d: DevisDTO | null, p: ReponseDevis["parametres"] | null): Form {
+function formDepuis(d: DevisDTO | null, p: ReponseDevis["parametres"] | null, c?: ReponseDevis["commande"]): Form {
   if (!d) {
     return {
       lignes: [],
-      coefficient: "", // vide : le serveur reprend le coefficient de marge du client
+      // Coefficient de marge du client (vide sans client : le serveur applique 1)
+      coefficient: c?.coefficientClient != null ? String(c.coefficientClient) : "",
       delaiProductionJ: "",
       validiteJ: p ? String(p.validiteDevisJ) : "",
       acomptePct: p ? String(p.acomptePctDefaut ?? 0) : "",
@@ -180,6 +194,16 @@ function formDepuis(d: DevisDTO | null, p: ReponseDevis["parametres"] | null): F
       typeCalcul: l.typeCalcul,
       quantite: String(l.quantite),
       prixUnitaire: String(l.prixUnitaire),
+      composants: l.composants?.length
+        ? l.composants.map((c) => ({
+            cle: nouvelleCle(),
+            articleId: c.articleId,
+            designation: c.designation,
+            typeCalcul: c.typeCalcul,
+            quantite: String(c.quantite),
+            prixUnitaire: String(c.prixUnitaire),
+          }))
+        : null,
     })),
     coefficient: String(d.coefficient ?? 1),
     delaiProductionJ: d.delaiProductionJ != null ? String(d.delaiProductionJ) : "",
@@ -201,11 +225,18 @@ function quantiteProposee(typeCalcul: string, c: CommandePourDevis): string | nu
   return null;
 }
 
+/** Prix unitaire d'une ligne : saisi, ou somme des composants pour un article composé. */
+function prixLigne(l: LigneForm): number {
+  return l.composants
+    ? prixCompose(l.composants.map((c) => ({ quantite: num(c.quantite), prixUnitaire: num(c.prixUnitaire) })))
+    : num(l.prixUnitaire);
+}
+
 /** Aperçu local (lib/devis `calculerDevis`) tant que le brouillon n'est pas enregistré. */
 function apercu(form: Form, avecFacture: boolean, tauxTva: number) {
   const coefInconnu = form.coefficient.trim() === "";
   const calcul = calculerDevis({
-    lignes: form.lignes.map((l) => ({ quantite: num(l.quantite), prixUnitaire: num(l.prixUnitaire) })),
+    lignes: form.lignes.map((l) => ({ quantite: num(l.quantite), prixUnitaire: prixLigne(l) })),
     coefficient: coefInconnu ? 1 : num(form.coefficient),
     avecFacture,
     tauxTva,
@@ -219,12 +250,15 @@ export function DevisPanel({
   commande,
   refresh = 0,
   onSaved,
+  onAction,
 }: {
   commande: CommandePourDevis;
   /** Incrémenté par la page après une action de procédure : recharge le devis. */
   refresh?: number;
   /** Appelé après l'enregistrement du brouillon (les conditions de la procédure en dépendent). */
   onSaved?: () => void;
+  /** Ouvre le formulaire d'une action de la procédure (validation du devis par le gérant). */
+  onAction?: (actionId: string) => void;
 }) {
   const { data: session } = useSession();
   const { toast } = useToast();
@@ -240,7 +274,7 @@ export function DevisPanel({
 
   const appliquer = useCallback((d: ReponseDevis) => {
     setData(d);
-    setForm(formDepuis(d.courant, d.parametres));
+    setForm(formDepuis(d.courant, d.parametres, d.commande));
   }, []);
 
   const charger = useCallback(async () => {
@@ -264,7 +298,11 @@ export function DevisPanel({
   const avenantEnCours = estAvenantEnCours(courant);
   const avenantModifiable =
     avenantEnCours && commande.statut !== STATUTS.CLOTUREE && commande.statut !== STATUTS.ANNULEE;
-  const editable = aLeRole && (courant ? courant.modifiable && (recue || avenantModifiable) : recue);
+  // Vérification : le gérant corrige directement le devis soumis avant de le valider
+  const estGerant = user.role === "admin" || (Array.isArray(user.roles) && user.roles.includes("gerant"));
+  const verificationGerant = estGerant && recue && courant?.statut === DEVIS.SOUMIS;
+  const editable =
+    verificationGerant || (aLeRole && (courant ? courant.modifiable && (recue || avenantModifiable) : recue));
 
   // Articles actifs : chargés seulement si l'utilisateur peut éditer
   useEffect(() => {
@@ -275,11 +313,21 @@ export function DevisPanel({
       .catch(() => setArticles([]));
   }, [editable, articles.length]);
 
-  const initial = useMemo(() => (data ? formDepuis(data.courant, data.parametres) : null), [data]);
+  const initial = useMemo(() => (data ? formDepuis(data.courant, data.parametres, data.commande) : null), [data]);
   const modifie = useMemo(() => {
     if (!form || !initial) return false;
     const sansCle = (f: Form) =>
-      JSON.stringify({ ...f, lignes: f.lignes.map((l) => [l.articleId, l.designation, l.typeCalcul, l.quantite, l.prixUnitaire]) });
+      JSON.stringify({
+        ...f,
+        lignes: f.lignes.map((l) => [
+          l.articleId,
+          l.designation,
+          l.typeCalcul,
+          l.quantite,
+          l.composants ? null : l.prixUnitaire,
+          l.composants?.map((c) => [c.articleId, c.designation, c.quantite, c.prixUnitaire]) ?? null,
+        ]),
+      });
     return sansCle(form) !== sansCle(initial);
   }, [form, initial]);
 
@@ -298,7 +346,7 @@ export function DevisPanel({
       </Card>
     );
   }
-  if (!data || !form) return null;
+  if (!data || !form) return <CarteEnChargement icone={<FileText className="h-5 w-5" />} titre="Devis" />;
 
   const avecFacture = commande.avec_facture;
   const tauxTvaParam = data.parametres?.tauxTva ?? 19;
@@ -314,37 +362,108 @@ export function DevisPanel({
   const majForm = (patch: Partial<Form>) => setForm((f) => (f ? { ...f, ...patch } : f));
   const majLigne = (cle: string, patch: Partial<LigneForm>) =>
     setForm((f) => (f ? { ...f, lignes: f.lignes.map((l) => (l.cle === cle ? { ...l, ...patch } : l)) } : f));
-  const ajouterLigne = () =>
-    majForm({
-      lignes: [
-        ...form.lignes,
-        { cle: nouvelleCle(), articleId: null, designation: "", typeCalcul: "forfait", quantite: "1", prixUnitaire: "" },
-      ],
-    });
-  const retirerLigne = (cle: string) => majForm({ lignes: form.lignes.filter((l) => l.cle !== cle) });
-
-  function choisirArticle(ligne: LigneForm, valeur: string) {
-    if (!valeur) {
-      majLigne(ligne.cle, { articleId: null });
-      return;
-    }
+  const ligneVide = (): LigneForm => ({
+    cle: nouvelleCle(),
+    articleId: null,
+    designation: "",
+    typeCalcul: "forfait",
+    quantite: "1",
+    prixUnitaire: "",
+    composants: null,
+  });
+  const ajouterLigne = () => majForm({ lignes: [...form.lignes, ligneVide()] });
+  /** Ajoute directement une ligne pour l'article choisi (composé : composition ouverte sous la ligne). */
+  function ajouterArticle(valeur: string) {
     const a = articles.find((x) => x.id === Number(valeur));
     if (!a) return;
-    const q = quantiteProposee(a.type_calcul, commande);
-    majLigne(ligne.cle, {
+    const vide = ligneVide();
+    majForm({ lignes: [...form!.lignes, { ...vide, ...ligneDepuisArticle(a, vide) }] });
+  }
+  const retirerLigne = (cle: string) => majForm({ lignes: form.lignes.filter((l) => l.cle !== cle) });
+
+  // Composants d'un article composé : articles simples uniquement
+  const articlesSimples = articles.filter((a) => !a.compose);
+  const majComposants = (ligne: LigneForm, composants: ComposantForm[]) => majLigne(ligne.cle, { composants });
+  const majComposant = (ligne: LigneForm, cle: string, patch: Partial<ComposantForm>) =>
+    majComposants(ligne, (ligne.composants ?? []).map((c) => (c.cle === cle ? { ...c, ...patch } : c)));
+
+  /** Valeurs d'une ligne pour un article du catalogue. */
+  function ligneDepuisArticle(a: Article, ligne: LigneForm): Partial<LigneForm> {
+    if (a.compose) {
+      // Composé dynamiquement : composants proposés, quantités à saisir pour ce devis
+      // (quantité de départ du catalogue, sinon déduite des dimensions de la commande)
+      return {
+        articleId: a.id,
+        designation: a.designation,
+        typeCalcul: a.type_calcul,
+        quantite: "1",
+        prixUnitaire: "",
+        composants: (a.composants ?? []).map((c) => {
+          const actuel = articles.find((x) => x.id === c.composantId);
+          return {
+            cle: nouvelleCle(),
+            articleId: c.composantId,
+            designation: actuel?.designation ?? c.designation,
+            typeCalcul: actuel?.type_calcul ?? c.typeCalcul,
+            quantite: c.quantite > 0 ? String(c.quantite) : quantiteProposee(c.typeCalcul, commande) ?? "0",
+            prixUnitaire: String(actuel?.prixUnitaire ?? c.prixUnitaire),
+          };
+        }),
+      };
+    }
+    return {
       articleId: a.id,
       designation: a.designation,
       typeCalcul: a.type_calcul,
       prixUnitaire: String(a.prixUnitaire),
-      quantite: q ?? ligne.quantite ?? "1",
+      quantite: quantiteProposee(a.type_calcul, commande) ?? ligne.quantite ?? "1",
+      composants: null,
+    };
+  }
+
+  function choisirArticle(ligne: LigneForm, valeur: string) {
+    if (!valeur) {
+      majLigne(ligne.cle, { articleId: null, composants: null });
+      return;
+    }
+    const a = articles.find((x) => x.id === Number(valeur));
+    if (a) majLigne(ligne.cle, ligneDepuisArticle(a, ligne));
+  }
+
+  function choisirComposant(ligne: LigneForm, c: ComposantForm, valeur: string) {
+    const a = articlesSimples.find((x) => x.id === Number(valeur));
+    if (!a) return;
+    majComposant(ligne, c.cle, {
+      articleId: a.id,
+      designation: a.designation,
+      typeCalcul: a.type_calcul,
+      prixUnitaire: String(a.prixUnitaire),
+      quantite: quantiteProposee(a.type_calcul, commande) ?? c.quantite ?? "1",
     });
   }
+
+  const ajouterComposant = (ligne: LigneForm) =>
+    majComposants(ligne, [
+      ...(ligne.composants ?? []),
+      { cle: nouvelleCle(), articleId: null, designation: "", typeCalcul: "forfait", quantite: "1", prixUnitaire: "" },
+    ]);
 
   async function enregistrer() {
     if (!form) return;
     const vide = form.lignes.find((l) => !l.designation.trim());
     if (vide) {
       toast({ title: "Ligne incomplète", description: "Chaque ligne doit avoir une désignation.", variant: "error" });
+      return;
+    }
+    const composeVide = form.lignes.find(
+      (l) => l.composants && (l.composants.length === 0 || l.composants.some((c) => !c.designation.trim()))
+    );
+    if (composeVide) {
+      toast({
+        title: "Article composé incomplet",
+        description: `« ${composeVide.designation} » : choisissez au moins un composant et un article pour chaque composant.`,
+        variant: "error",
+      });
       return;
     }
     const entier = (s: string) => (s.trim() === "" ? undefined : Math.round(num(s)));
@@ -355,7 +474,14 @@ export function DevisPanel({
         designation: l.designation.trim(),
         typeCalcul: l.typeCalcul,
         quantite: num(l.quantite),
-        prixUnitaire: num(l.prixUnitaire),
+        prixUnitaire: prixLigne(l),
+        composants: l.composants?.map((c) => ({
+          articleId: c.articleId ?? undefined,
+          designation: c.designation.trim(),
+          typeCalcul: c.typeCalcul,
+          quantite: num(c.quantite),
+          prixUnitaire: num(c.prixUnitaire),
+        })),
       })),
       coefficient: decimal(form.coefficient),
       // null : délai effacé ; chaîne vide : conditions / notes effacées (le serveur les remet à null)
@@ -387,7 +513,7 @@ export function DevisPanel({
     appliquer(d as ReponseDevis);
     const c = (d as ReponseDevis).courant;
     toast({
-      title: "Brouillon enregistré",
+      title: c?.statut === DEVIS.SOUMIS ? "Corrections enregistrées" : "Brouillon enregistré",
       description: c ? `${c.numeroDevis} — ${formatDA(c.montant)}` : undefined,
       variant: "success",
     });
@@ -395,24 +521,41 @@ export function DevisPanel({
   }
 
   // ── Récapitulatif ──
-  const recap = courant
-    ? {
-        totalLignes: r2(courant.lignes.reduce((s, l) => s + Number(l.totalLigne || 0), 0)),
-        coefficient: courant.coefficient,
-        ht: courant.montantHt,
-        taux: courant.tauxTva,
-        tva: courant.montantTva,
-        ttc: courant.montantTtc,
-        du: courant.montant,
-        acomptePct: courant.acomptePct,
-      }
-    : null;
   const previsu = editable && modifie ? apercu(form, avecFacture, tauxTvaParam) : null;
+  // Le récapitulatif suit la saisie (coefficient, lignes, acompte) dès que le coefficient est connu
+  const live = previsu && !previsu.coefInconnu ? previsu : null;
+  const recap = courant
+    ? live
+      ? {
+          totalLignes: live.totalLignes,
+          coefficient: num(form.coefficient),
+          ht: live.ht,
+          taux: live.tauxTva,
+          tva: live.tva,
+          ttc: live.ttc,
+          du: live.du,
+          acomptePct: num(form.acomptePct),
+        }
+      : {
+          totalLignes: r2(courant.lignes.reduce((s, l) => s + Number(l.totalLigne || 0), 0)),
+          coefficient: courant.coefficient,
+          ht: courant.montantHt,
+          taux: courant.tauxTva,
+          tva: courant.montantTva,
+          ttc: courant.montantTtc,
+          du: courant.montant,
+          acomptePct: courant.acomptePct,
+        }
+    : null;
   // Écart de l'avenant (montant enregistré, ou estimation si modifications en cours) avec la version en vigueur
   const ecartAvenant =
     enVigueur && courant ? r2((previsu && !previsu.coefInconnu ? previsu.du : courant.montant) - enVigueur.montant) : null;
 
   const lignesAffichees = editable ? null : courant?.lignes ?? [];
+  // Avance reçue avec la commande (versements affectés) : déduite du montant dû
+  const avance = data.commande?.avance ?? 0;
+  const montantDu = previsu && !previsu.coefInconnu ? previsu.du : recap?.du ?? null;
+  const coefClient = data.commande?.coefficientClient ?? null;
 
   return (
     <Card className="cmyk-border-top">
@@ -449,7 +592,11 @@ export function DevisPanel({
             {editable && (
               <Button onClick={enregistrer} disabled={saving || (courant ? !modifie : form.lignes.length === 0)}>
                 {saving ? <Loader2 className="animate-spin" /> : <Save />}
-                {avenantEnCours ? "Enregistrer l'avenant" : "Enregistrer le brouillon"}
+                {avenantEnCours
+                  ? "Enregistrer l'avenant"
+                  : verificationGerant
+                    ? "Enregistrer les corrections"
+                    : "Enregistrer le brouillon"}
               </Button>
             )}
           </div>
@@ -492,6 +639,23 @@ export function DevisPanel({
           {courant?.statut === DEVIS.BROUILLON && courant.motifAjustement && (
             <Alerte ton="warning" icone={<AlertTriangle className="h-4 w-4" />}>
               Ajustement demandé : {courant.motifAjustement}
+            </Alerte>
+          )}
+          {verificationGerant && (
+            <Alerte ton="info" icone={<FilePen className="h-4 w-4" />}>
+              Devis soumis à votre vérification : corrigez les lignes, le coefficient ou le délai si besoin,
+              enregistrez, puis validez-le.
+              {onAction && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => onAction("valider_devis")} disabled={modifie}>
+                    Valider le devis
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => onAction("ajuster_devis")} disabled={modifie}>
+                    Demander un ajustement
+                  </Button>
+                  {modifie && <span className="self-center text-xs">Enregistrez d&apos;abord vos corrections.</span>}
+                </div>
+              )}
             </Alerte>
           )}
           {courant?.statut === DEVIS.VALIDE && ech?.envoyerAvant && (
@@ -542,14 +706,17 @@ export function DevisPanel({
                 {form.lignes.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={7} className="py-6 text-center text-sm text-muted-foreground">
-                      Aucune ligne — ajoutez un article ou une ligne libre.
+                      Aucune ligne — choisissez un article dans « + Ajouter un article… » ci-dessous, ou ajoutez une
+                      ligne libre.
                     </TableCell>
                   </TableRow>
                 ) : (
                   form.lignes.map((l) => {
                     const connu = l.articleId == null || articles.some((a) => a.id === l.articleId);
+                    const pu = prixLigne(l);
                     return (
-                      <TableRow key={l.cle} className="hover:bg-transparent">
+                      <Fragment key={l.cle}>
+                      <TableRow className={cn("hover:bg-transparent", l.composants && "border-b-0")}>
                         <TableCell className="p-2">
                           <select
                             aria-label="Article"
@@ -562,6 +729,7 @@ export function DevisPanel({
                             {articles.map((a) => (
                               <option key={a.id} value={a.id}>
                                 {a.designation}
+                                {a.compose ? " (composé)" : ""}
                               </option>
                             ))}
                           </select>
@@ -602,18 +770,28 @@ export function DevisPanel({
                           />
                         </TableCell>
                         <TableCell className="p-2">
-                          <Input
-                            aria-label="Prix unitaire"
-                            className="h-10 text-right"
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={l.prixUnitaire}
-                            onChange={(e) => majLigne(l.cle, { prixUnitaire: e.target.value })}
-                          />
+                          {l.composants ? (
+                            <Input
+                              aria-label="Prix unitaire (somme des composants)"
+                              title="Somme des composants"
+                              className="h-10 text-right"
+                              value={formatDA(pu)}
+                              disabled
+                            />
+                          ) : (
+                            <Input
+                              aria-label="Prix unitaire"
+                              className="h-10 text-right"
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={l.prixUnitaire}
+                              onChange={(e) => majLigne(l.cle, { prixUnitaire: e.target.value })}
+                            />
+                          )}
                         </TableCell>
                         <TableCell className="p-2 text-right font-mono text-xs">
-                          {formatDA(totalLigne(num(l.quantite), num(l.prixUnitaire)))}
+                          {formatDA(totalLigne(num(l.quantite), pu))}
                         </TableCell>
                         <TableCell className="p-2">
                           <Button
@@ -627,15 +805,124 @@ export function DevisPanel({
                           </Button>
                         </TableCell>
                       </TableRow>
+                      {l.composants && (
+                        <TableRow className="hover:bg-transparent">
+                          <TableCell colSpan={7} className="px-2 pb-3 pt-0">
+                            <div className="ml-4 rounded-md border border-dashed bg-muted/30 p-2">
+                              <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                                <Layers className="h-3.5 w-3.5" />
+                                Composition (interne — le client ne voit que « {l.designation || "l'article"} » et son prix)
+                              </p>
+                              <Table>
+                                <TableBody>
+                                  {l.composants.length === 0 && (
+                                    <TableRow className="hover:bg-transparent">
+                                      <TableCell colSpan={5} className="py-2 text-center text-xs text-muted-foreground">
+                                        Aucun composant — ajoutez-en un.
+                                      </TableCell>
+                                    </TableRow>
+                                  )}
+                                  {l.composants.map((c) => {
+                                    const composantConnu =
+                                      c.articleId == null || articlesSimples.some((a) => a.id === c.articleId);
+                                    return (
+                                      <TableRow key={c.cle} className="hover:bg-transparent">
+                                        <TableCell className="p-1.5">
+                                          <select
+                                            aria-label="Composant"
+                                            className={selectClass}
+                                            value={c.articleId ?? ""}
+                                            onChange={(e) => choisirComposant(l, c, e.target.value)}
+                                          >
+                                            <option value="">— Choisir un article —</option>
+                                            {!composantConnu && (
+                                              <option value={c.articleId ?? ""}>{c.designation} (inactif)</option>
+                                            )}
+                                            {articlesSimples.map((a) => (
+                                              <option key={a.id} value={a.id}>
+                                                {a.designation}
+                                              </option>
+                                            ))}
+                                          </select>
+                                        </TableCell>
+                                        <TableCell className="p-1.5 text-xs text-muted-foreground">
+                                          {TYPE_CALCUL_LABELS[c.typeCalcul] || c.typeCalcul}
+                                        </TableCell>
+                                        <TableCell className="w-32 p-1.5">
+                                          <Input
+                                            aria-label={`Quantité de ${c.designation || "composant"}`}
+                                            className="h-9 text-right"
+                                            type="number"
+                                            min={0}
+                                            step="any"
+                                            value={c.quantite}
+                                            onChange={(e) => majComposant(l, c.cle, { quantite: e.target.value })}
+                                          />
+                                        </TableCell>
+                                        <TableCell className="w-28 p-1.5 text-right font-mono text-xs text-muted-foreground">
+                                          × {formatDA(num(c.prixUnitaire))}
+                                        </TableCell>
+                                        <TableCell className="w-28 p-1.5 text-right font-mono text-xs">
+                                          {formatDA(totalLigne(num(c.quantite), num(c.prixUnitaire)))}
+                                        </TableCell>
+                                        <TableCell className="w-10 p-1.5">
+                                          <Button
+                                            variant="ghost"
+                                            size="icon"
+                                            className="h-7 w-7 text-destructive"
+                                            onClick={() =>
+                                              majComposants(l, (l.composants ?? []).filter((x) => x.cle !== c.cle))
+                                            }
+                                            title="Retirer le composant"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                          </Button>
+                                        </TableCell>
+                                      </TableRow>
+                                    );
+                                  })}
+                                </TableBody>
+                              </Table>
+                              <div className="mt-1 flex items-center justify-between gap-2">
+                                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => ajouterComposant(l)}>
+                                  <Plus className="h-3.5 w-3.5" />
+                                  Ajouter un composant
+                                </Button>
+                                <span className="text-xs">
+                                  Prix unitaire de « {l.designation || "l'article"} » :{" "}
+                                  <span className="font-mono font-semibold">{formatDA(pu)}</span>
+                                </span>
+                              </div>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </Fragment>
                     );
                   })
                 )}
               </TableBody>
             </Table>
-            <Button variant="outline" size="sm" onClick={ajouterLigne}>
-              <Plus />
-              Ajouter une ligne
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Ajouter un article au devis"
+                className={cn(selectClass, "h-9 w-auto min-w-[240px] border-primary/50")}
+                value=""
+                onChange={(e) => e.target.value && ajouterArticle(e.target.value)}
+              >
+                <option value="">+ Ajouter un article…</option>
+                {articles.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.designation}
+                    {a.compose ? " (composé)" : ""}
+                  </option>
+                ))}
+              </select>
+              <Button variant="outline" size="sm" onClick={ajouterLigne}>
+                <Plus />
+                Ligne libre
+              </Button>
+            </div>
           </div>
         ) : (
           courant && (
@@ -659,7 +946,15 @@ export function DevisPanel({
                 ) : (
                   lignesAffichees!.map((l) => (
                     <TableRow key={l.id}>
-                      <TableCell>{l.designation}</TableCell>
+                      <TableCell>
+                        {l.designation}
+                        {l.composants && l.composants.length > 0 && (
+                          <p className="mt-0.5 flex items-start gap-1 text-xs text-muted-foreground" title="Détail interne, absent du devis client">
+                            <Layers className="mt-0.5 h-3 w-3 shrink-0" />
+                            {l.composants.map((c) => `${c.quantite} × ${c.designation}`).join(" + ")}
+                          </p>
+                        )}
+                      </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
                         {TYPE_CALCUL_LABELS[l.typeCalcul] || l.typeCalcul}
                       </TableCell>
@@ -680,7 +975,13 @@ export function DevisPanel({
             <div className="grid gap-4 sm:grid-cols-2">
               {editable ? (
                 <>
-                  <Champ label="Coefficient de marge">
+                  <Champ
+                    label={
+                      coefClient != null
+                        ? `Coefficient de marge (client${data.commande?.clientNom ? ` ${data.commande.clientNom}` : ""} : × ${coefClient})`
+                        : "Coefficient de marge"
+                    }
+                  >
                     <Input
                       type="number"
                       min={0}
@@ -794,6 +1095,18 @@ export function DevisPanel({
                     {previsu.coefInconnu && " (hors coefficient du client, appliqué à l'enregistrement)"}
                   </p>
                 </div>
+              )}
+              {avance > 0 && (
+                <dl className="mt-3 space-y-1.5 border-t pt-3">
+                  <LigneRecap label="Avance encaissée" valeur={formatDA(avance)} />
+                  {montantDu !== null && (
+                    <LigneRecap
+                      label={montantDu - avance >= 0 ? "Reste à payer" : "Trop-perçu"}
+                      valeur={formatDA(Math.abs(r2(montantDu - avance)))}
+                      fort
+                    />
+                  )}
+                </dl>
               )}
             </div>
           </div>

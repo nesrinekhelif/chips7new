@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   agir,
   code,
+  codeCommande,
   commandeAuJalon,
   creerClient,
   deposerFichier,
@@ -22,7 +23,7 @@ import {
 describe("Scénario 3 — livraison en échec puis nouveau créneau, BL v2", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
   const TTC = 59500; // 50 000 HT + TVA 19 %
   const ADRESSE = "Route de Meftah, hangar 3, Blida";
 
@@ -125,19 +126,22 @@ describe("Scénario 3 — livraison en échec puis nouveau créneau, BL v2", () 
     ]);
   });
 
-  it("facture rattachée au BL v2, règlement, clôture", async () => {
-    refus(await agir(id, "finance", "cloturer"), 400, "Facture émise");
-    const emission = ok(await agir(id, "finance", "emettre_facture"));
-    expect(emission.documents).toEqual([`FAC ${code(1)}`]);
-    let f = await lireFinance(id);
-    expect(f.facture).toMatchObject({ blNumero: `BL ${CODE} v2`, montantTtc: TTC, montantHt: 50000, montantTva: 9500 });
-    expect(f.facture.donnees.numeroBL).toBe(`BL ${CODE} v2`);
-    expect(f.statutFinancier).toBe("Facturée — en attente de règlement");
+  it("règlement, facture rattachée au BL v2, clôture", async () => {
+    // Non réglée : ni clôture ni facture (la facture s'émet une fois la commande soldée)
     refus(await agir(id, "finance", "cloturer"), 400, "Solde financier encaissé");
+    refus(await agir(id, "finance", "emettre_facture"), 400, "Commande soldée (reste à payer = 0)");
 
     const v = ok(await verser(clientId, "finance", { montant: TTC, mode: "Virement" }), 201);
     expect(v.numeroRecu).toBe(`REC ${code(1)}`);
+    let f = await lireFinance(id);
+    expect(f.statutFinancier).toBe("Soldée");
+    expect(f.rapprochement.ok).toBe(true);
+
+    const emission = ok(await agir(id, "finance", "emettre_facture"));
+    expect(emission.documents).toEqual([`FAC ${code(1)}`]);
     f = await lireFinance(id);
+    expect(f.facture).toMatchObject({ blNumero: `BL ${CODE} v2`, montantTtc: TTC, montantHt: 50000, montantTva: 9500 });
+    expect(f.facture.donnees.numeroBL).toBe(`BL ${CODE} v2`);
     expect(f.statutFinancier).toBe("Soldée");
     expect(f.rapprochement.ok).toBe(true);
 

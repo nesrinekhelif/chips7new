@@ -230,7 +230,7 @@ export default function ProcessusPage() {
               <h4 className="font-semibold">Numérotation</h4>
               <ul className="space-y-1 text-muted-foreground">
                 <li>• Code commande à 5 chiffres par année : 01545/26</li>
-                <li>• Devis, ordre de production et bon de livraison reprennent ce code (DEV / OP / BL 01545/26)</li>
+                <li>• Le devis reprend ce numéro préfixé D ; l’ordre de production et le bon de livraison reprennent ce code (D12/2026, OP / BL C12/2026)</li>
                 <li>• Factures et reçus ont leur propre suite, sans trou (FAC 00012/26, REC 00031/26)</li>
               </ul>
             </div>

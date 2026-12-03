@@ -38,3 +38,17 @@ Thumbs.db
 
 # TypeScript
 *.tsbuildinfo
+
+# Couverture
+/coverage/
+
+# Dumps SQL de la base réelle (données clients) : jamais sur GitHub
+/backups/
+*.dump
+
+# Autre projet rangé ici, sans lien avec CHIP7
+/odysseus/
+
+# Réglages locaux des outils
+/.claude/
+/.impeccable/

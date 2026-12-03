@@ -161,9 +161,9 @@ export default async function DashboardPage() {
             Vue d'ensemble de l'activité
           </p>
         </div>
-        <Link href="/app/commandes">
+        <Link href="/app/devis/nouveau">
           <Button>
-            Nouvelle commande
+            Nouveau devis
             <ArrowRight className="h-4 w-4" />
           </Button>
         </Link>
@@ -212,7 +212,7 @@ export default async function DashboardPage() {
                   {formatDA(enAttente, 0)}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Taux recouvrement {formatNumber(enc.verse > 0 ? Math.round((enc.verse / (enc.verse + enAttente)) * 100) : 100)}%
+                  Taux recouvrement {formatNumber(enc.verse + enAttente > 0 ? Math.round((enc.verse / (enc.verse + enAttente)) * 100) : 100)}%
                 </p>
               </div>
               <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-destructive/10">

@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, MoreHorizontal, Pencil, Plus, Receipt, Search, Trash2, X } from "lucide-react";
+import { FileSpreadsheet, Loader2, MoreHorizontal, Pencil, Plus, Receipt, Search, Trash2, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +32,9 @@ export type ClientRow = {
   contour: string | null;
   modePaiement: string;
   coefficientMarge: number;
+  /** Crédit client (lib/credit) : null = pas de limite. */
+  plafondCreance?: number | null;
+  delaiPaiementJours?: number | null;
   nbCommandes: number;
   totalPrix: number;
   totalVerse: number;
@@ -41,6 +44,55 @@ export type ClientRow = {
 // Insensible à la casse et aux accents ; ignore les espaces pour les téléphones
 function normalize(s: string) {
   return s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
+
+// Classeur g\u00e9n\u00e9r\u00e9 dans le navigateur \u00e0 partir de la liste affich\u00e9e (filtre de recherche compris) ;
+// exceljs n'est charg\u00e9 qu'au clic pour ne pas alourdir la page.
+async function exporterExcel(clients: ClientRow[]) {
+  const { default: ExcelJS } = await import("exceljs");
+  const classeur = new ExcelJS.Workbook();
+  const feuille = classeur.addWorksheet("Clients", { views: [{ state: "frozen", ySplit: 1 }] });
+  const da = "#,##0";
+  feuille.columns = [
+    { header: "Client", key: "nom", width: 30 },
+    { header: "Personnel", key: "personnel", width: 22 },
+    { header: "T\u00e9l\u00e9phone", key: "telephone", width: 16 },
+    { header: "Email", key: "email", width: 26 },
+    { header: "Localisation", key: "localisation", width: 18 },
+    { header: "Adresse", key: "adresse", width: 30 },
+    { header: "Type machine", key: "typeMachine", width: 16 },
+    { header: "Contour", key: "contour", width: 12 },
+    { header: "Mode de paiement", key: "modePaiement", width: 16 },
+    { header: "Coef. marge", key: "coefficientMarge", width: 11 },
+    { header: "Commandes", key: "nbCommandes", width: 11 },
+    { header: "Total factur\u00e9 (DA)", key: "totalPrix", width: 18, style: { numFmt: da } },
+    { header: "Vers\u00e9 (DA)", key: "totalVerse", width: 16, style: { numFmt: da } },
+    { header: "Reste (DA)", key: "totalReste", width: 16, style: { numFmt: da } },
+  ];
+  feuille.addRows(clients);
+  const entete = feuille.getRow(1);
+  entete.font = { bold: true };
+  entete.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
+  feuille.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: feuille.columnCount } };
+
+  const total = feuille.addRow({
+    nom: "Total",
+    nbCommandes: clients.reduce((s, c) => s + c.nbCommandes, 0),
+    totalPrix: clients.reduce((s, c) => s + c.totalPrix, 0),
+    totalVerse: clients.reduce((s, c) => s + c.totalVerse, 0),
+    totalReste: clients.reduce((s, c) => s + c.totalReste, 0),
+  });
+  total.font = { bold: true };
+
+  const blob = new Blob([await classeur.xlsx.writeBuffer()], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const url = URL.createObjectURL(blob);
+  const lien = document.createElement("a");
+  lien.href = url;
+  lien.download = `clients_${new Date().toISOString().slice(0, 10)}.xlsx`;
+  lien.click();
+  URL.revokeObjectURL(url);
 }
 
 export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmin: boolean }) {
@@ -55,6 +107,18 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletePending, setDeletePending] = useState(false);
   const [versementsDe, setVersementsDe] = useState<ClientRow | null>(null);
+  const [exportEnCours, setExportEnCours] = useState(false);
+
+  const exporter = async () => {
+    setExportEnCours(true);
+    try {
+      await exporterExcel(filtered);
+    } catch {
+      toast({ title: "Export impossible", description: "Le fichier Excel n'a pas pu être généré", variant: "error" });
+    } finally {
+      setExportEnCours(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = normalize(query);
@@ -114,11 +178,17 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
             {query ? `${filtered.length} / ${clients.length} client(s)` : `${clients.length} client(s)`}
           </p>
         </div>
-        <Button asChild>
-          <Link href="/app/clients/nouveau">
-            <Plus /> Nouveau client
-          </Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={exporter} disabled={exportEnCours || filtered.length === 0}>
+            {exportEnCours ? <Loader2 className="animate-spin" /> : <FileSpreadsheet />}
+            Exporter Excel
+          </Button>
+          <Button asChild>
+            <Link href="/app/clients/nouveau">
+              <Plus /> Nouveau client
+            </Link>
+          </Button>
+        </div>
       </div>
 
       <div className="relative max-w-sm">
@@ -166,10 +236,20 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
                 </TableRow>
               )}
               {filtered.map((c) => (
-                <TableRow key={c.id}>
+                <TableRow
+                  key={c.id}
+                  className="cursor-pointer"
+                  onClick={() => router.push(`/app/clients/${c.id}`)}
+                >
                   <TableCell>
                     <div>
-                      <p className="font-medium">{c.nom}</p>
+                      <Link
+                        href={`/app/clients/${c.id}`}
+                        className="font-medium hover:text-primary hover:underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {c.nom}
+                      </Link>
                       {c.personnel && <p className="text-xs text-muted-foreground">{c.personnel}</p>}
                     </div>
                   </TableCell>
@@ -185,7 +265,7 @@ export function ClientsView({ clients, isAdmin }: { clients: ClientRow[]; isAdmi
                       {formatDA(c.totalReste, 0)}
                     </span>
                   </TableCell>
-                  <TableCell>
+                  <TableCell onClick={(e) => e.stopPropagation()}>
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`Actions pour ${c.nom}`}>

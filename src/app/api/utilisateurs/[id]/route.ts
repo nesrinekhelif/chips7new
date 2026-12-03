@@ -18,7 +18,7 @@ export const PUT = route<{ id: string }>(
 
 export const DELETE = route<{ id: string }>(
   async ({ id, session }) => {
-    const currentUserId = (session.user as any).id;
+    const currentUserId = session.user.id;
     if (String(id) === String(currentUserId)) {
       return NextResponse.json({ error: "Vous ne pouvez pas vous supprimer vous-même" }, { status: 400 });
     }

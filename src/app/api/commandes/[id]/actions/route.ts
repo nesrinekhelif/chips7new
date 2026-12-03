@@ -4,11 +4,14 @@ import { lireCorps, route } from "@/lib/api";
 import { DEVIS } from "@/lib/devis";
 import { creerNouvelleVersion } from "@/lib/devis-serveur";
 import { appliquerTentative, emettreDocuments } from "@/lib/documents-serveur";
+import { peutDeroger } from "@/lib/credit";
+import { controlerAction, resumeCredit } from "@/lib/credit-serveur";
 import { chargerDossier } from "@/lib/dossier";
 import { annulerFacture, emettreFacture } from "@/lib/factures-serveur";
-import { recalculerCommandes } from "@/lib/finances";
+import { libererTropPercu, recalculerCommandes } from "@/lib/finances";
 import { actionSchema } from "@/lib/validations/commande";
 import {
+  STATUTS,
   actionsDisponibles,
   etapeCourante,
   getAction,
@@ -28,21 +31,30 @@ export const GET = route<{ id: string }>(async ({ id, droits }) => {
   const { dossier } = charge;
   const { roles, estAdmin } = droits;
 
+  const disponibles = actionsDisponibles(dossier);
   return NextResponse.json({
     statut: dossier.statut,
     etape: etapeCourante(dossier),
-    actions: actionsDisponibles(dossier).map((a) => ({
-      id: a.id,
-      label: a.label,
-      description: a.description,
-      etape: a.etape,
-      vers: a.vers ?? null,
-      variante: a.variante ?? "default",
-      roles: a.roles,
-      champs: a.champs ?? [],
-      conditions: a.conditions?.(dossier) ?? [],
-      autorise: peutAgir(a, roles, estAdmin),
-    })),
+    actions: await Promise.all(
+      disponibles.map(async (a) => ({
+        id: a.id,
+        label: a.label,
+        description: a.description,
+        etape: a.etape,
+        vers: a.vers ?? null,
+        variante: a.variante ?? "default",
+        roles: a.roles,
+        champs: a.champs ?? [],
+        conditions: a.conditions?.(dossier) ?? [],
+        avertissements: a.avertissements?.(dossier) ?? [],
+        autorise: peutAgir(a, roles, estAdmin),
+        // Contrôle de crédit client (lib/credit) : affiché avant la confirmation, la dérogation se saisit dans le dialogue
+        credit:
+          a.controleCredit && dossier.clientId !== null
+            ? await resumeCredit(a.controleCredit, id, dossier.clientId, peutDeroger(roles, estAdmin))
+            : null,
+      }))
+    ),
   });
 });
 
@@ -70,6 +82,32 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
     return NextResponse.json({ error: controle.erreurs.join(" · "), erreurs: controle.erreurs }, { status: 400 });
   }
 
+  // Crédit client : plafond de créance et délai de paiement. Franchi → refus (409), sauf dérogation motivée
+  // du gérant ou de l'administrateur, tracée dans l'historique.
+  let derogation: string | null = null;
+  if (action.controleCredit && commande.clientId !== null) {
+    const credit = await controlerAction(action.controleCredit, id, commande.clientId);
+    if (credit.bloque) {
+      const peut = peutDeroger(roles, estAdmin);
+      const motif = String(saisie.motifDerogation ?? "").trim();
+      if (!peut || saisie.derogation !== true || !motif) {
+        const suite = !peut
+          ? "Dérogation réservée au gérant ou à l'administrateur"
+          : "Cochez la dérogation et indiquez un motif pour passer outre";
+        return NextResponse.json(
+          {
+            error: `Crédit client : ${credit.raisons.join(" · ")} — ${suite}`,
+            creditBloque: true,
+            raisons: credit.raisons,
+            peutDeroger: peut,
+          },
+          { status: 409 }
+        );
+      }
+      derogation = `Dérogation crédit client par ${nom} : ${motif} (${credit.raisons.join(" ; ")})`;
+    }
+  }
+
   const ctx = { maintenant: new Date(), par: nom };
   const effets = action.effets?.(dossier, saisie, ctx) ?? {};
   const nouveauStatut = statutCible(action, saisie) ?? commande.statut;
@@ -80,7 +118,9 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
   const demandes = action.documents?.(dossier, saisie, ctx) ?? [];
 
   const emis = await db.$transaction(async (tx) => {
-    await tx.commande.update({ where: { id }, data: { ...effets, statut: nouveauStatut } });
+    // Changement de colonne : la position dans l'ancienne colonne du pipeline ne vaut plus
+    const ordre = nouveauStatut !== commande.statut ? { ordreKanban: null } : {};
+    await tx.commande.update({ where: { id }, data: { ...effets, ...ordre, statut: nouveauStatut } });
     if (devis && Object.keys(effetsDevis).length > 0) {
       await tx.devis.update({ where: { id: devis.id }, data: effetsDevis });
     }
@@ -105,6 +145,7 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
     if (action.facture === "emettre") numeros.push((await emettreFacture(tx, id, ctx)).numero);
     if (action.facture === "annuler") await annulerFacture(tx, id, String(saisie.motif ?? ""), ctx);
     const commentaire = action.commentaire?.(dossier, saisie) ?? action.label;
+    const detail = numeros.length > 0 ? `${commentaire} — ${numeros.join(", ")} émis` : commentaire;
     await tx.historiqueStatut.create({
       data: {
         commandeId: id,
@@ -112,7 +153,7 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
         nouveauStatut,
         action: action.id,
         par: nom,
-        commentaire: numeros.length > 0 ? `${commentaire} — ${numeros.join(", ")} émis` : commentaire,
+        commentaire: derogation ? `${detail} — ${derogation}` : detail,
       },
     });
     return numeros;
@@ -120,6 +161,12 @@ export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
 
   // Le montant a pu changer (validation du devis ou d'un avenant) : recalculer versé / reste à payer
   if ("prixChip7" in effets) await recalculerCommandes([id]);
+
+  // Commande annulée (refus du client, abandon) : plus rien n'est dû, ce qui a été versé est détaché de la
+  // commande et redevient un crédit du client, utilisable sur ses autres commandes (lib/finances)
+  if (nouveauStatut === STATUTS.ANNULEE && commande.statut !== STATUTS.ANNULEE) {
+    await libererTropPercu(id, "Commande annulée", nom);
+  }
 
   return NextResponse.json({ message: action.label, ancienStatut: commande.statut, nouveauStatut, documents: emis });
 });

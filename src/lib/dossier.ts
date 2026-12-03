@@ -3,6 +3,7 @@ import { db } from "./db";
 import { DEVIS } from "./devis";
 import { whereDevisCourant } from "./devis-serveur";
 import { estTypeDocument, type TypeDocument } from "./documents";
+import { acompte } from "./finance-statut";
 import { STATUTS_NON_CLOTURES, type Dossier } from "./workflow";
 
 /** Relations lues pour évaluer une commande (commun à `chargerDossier` et `chargerDossiers`). */
@@ -28,7 +29,7 @@ const includeDossier = {
 } satisfies Prisma.CommandeInclude;
 
 type CommandeDossier = Prisma.CommandeGetPayload<{ include: typeof includeDossier }>;
-type DevisAccepte = { id: number; montant: Prisma.Decimal };
+type DevisAccepte = { id: number; montant: Prisma.Decimal; acomptePct: number };
 
 /** État évalué (lib/workflow) à partir de la commande chargée, de la version acceptée et des fichiers par type. */
 function versDossier(
@@ -39,6 +40,9 @@ function versDossier(
   const devis = commande.devis[0] ?? null;
   const facture = commande.factures[0] ?? null;
 
+  const prix = Number(commande.prixChip7);
+  const reste = Number(commande.resteAPayer);
+
   const docActifs: Partial<Record<TypeDocument, string>> = {};
   for (const doc of commande.documents) if (estTypeDocument(doc.type)) docActifs[doc.type] = doc.numero;
 
@@ -48,8 +52,8 @@ function versDossier(
     typeEntree: commande.typeEntree,
     avecFacture: commande.avecFacture,
     clientId: commande.clientId,
-    prix: Number(commande.prixChip7),
-    reste: Number(commande.resteAPayer),
+    prix,
+    reste,
     reference: commande.codeFichier?.trim() || null,
     nbFichiers: commande._count.fichiers,
     fichiers,
@@ -63,6 +67,8 @@ function versDossier(
     devisAccepteMontant: devisAccepte ? Number(devisAccepte.montant) : null,
     factureNumero: facture?.numero ?? null,
     factureMontantTtc: facture ? Number(facture.montantTtc) : null,
+    // Acompte du devis accepté, déduction faite de ce qui est déjà versé
+    acompteRestant: acompte({ montant: prix, acomptePct: devisAccepte?.acomptePct ?? 0, verse: prix - reste }).restant,
     accuseEnvoyeLe: commande.accuseEnvoyeLe,
     devisValideLe: commande.devisValideLe,
     dateDevisEnvoye: commande.dateDevisEnvoye,
@@ -93,7 +99,7 @@ export async function chargerDossier(id: number) {
       : await db.devis.findFirst({
           where: { commandeId: id, statut: DEVIS.ACCEPTE },
           orderBy: { version: "desc" },
-          select: { id: true, montant: true },
+          select: { id: true, montant: true, acomptePct: true },
         });
 
   // Nombre de fichiers par type (TYPES_FICHIER)
@@ -113,9 +119,9 @@ export async function chargerDossier(id: number) {
  * Charge en lot les dossiers des commandes non clôturées et non annulées (filtre `where` en plus) :
  * trois requêtes groupées (commandes, versions acceptées, fichiers par type), jamais une par commande.
  */
-export async function chargerDossiers(where: Prisma.CommandeWhereInput = {}) {
+export async function chargerDossiers(where: Prisma.CommandeWhereInput = {}, inclureCloturees = false) {
   const commandes = await db.commande.findMany({
-    where: { AND: [where, { statut: { in: STATUTS_NON_CLOTURES } }] },
+    where: inclureCloturees ? where : { AND: [where, { statut: { in: STATUTS_NON_CLOTURES } }] },
     include: { ...includeDossier, client: { select: { nom: true } } },
     orderBy: { dateCommande: "asc" },
   });
@@ -127,7 +133,7 @@ export async function chargerDossiers(where: Prisma.CommandeWhereInput = {}) {
     db.devis.findMany({
       where: { commandeId: { in: ids }, statut: DEVIS.ACCEPTE },
       orderBy: { version: "desc" },
-      select: { id: true, montant: true, commandeId: true },
+      select: { id: true, montant: true, acomptePct: true, commandeId: true },
     }),
     db.commandeFichier.groupBy({
       by: ["commandeId", "type"],

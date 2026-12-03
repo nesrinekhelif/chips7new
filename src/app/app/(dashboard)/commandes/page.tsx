@@ -2,16 +2,10 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Table,
   TableHeader,
@@ -21,20 +15,12 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
   Plus,
   Search,
   FileText,
   Printer,
   Pencil,
   Trash2,
-  Filter,
 } from "lucide-react";
 import {
   formatDA,
@@ -42,10 +28,14 @@ import {
   STATUTS_COMMANDE,
   STATUT_BADGE,
 } from "@/lib/utils";
-import { CAS_B } from "@/lib/workflow";
 import { useToast } from "@/components/ui/toast";
 import { BadgeFinancier } from "@/components/commandes/finance-panel";
 import { LISTE_STATUTS_FINANCIERS } from "@/lib/finance-statut";
+import { auStadeDevis, STATUTS } from "@/lib/workflow";
+import { BoutonFacturerSelection, peutFacturer, type CommandeFacturable } from "@/components/commandes/facturation-groupee";
+
+/** Statuts d'une commande proprement dite : les dossiers « Reçue » et « Devis envoyé » sont des devis. */
+const STATUTS_LISTE = STATUTS_COMMANDE.filter((s) => s !== STATUTS.RECUE && s !== STATUTS.DEVIS_ENVOYE);
 
 interface Commande {
   id: number;
@@ -70,40 +60,83 @@ interface Commande {
   code_fichier: string | null;
   type_entree: string;
   avec_facture: boolean;
+  origine: string;
+  date_confirmation: string | null;
   /** Lot 5 : statut financier calculé par l'API (lib/finance-statut). */
   statut_financier?: string | null;
+  /** Facture active (API /api/commandes). */
+  facture_active?: boolean;
 }
 
-const TYPES_ENTREE = [
-  { value: "TRACE_FOURNI", label: "Cas A — tracé fourni" },
-  { value: CAS_B, label: "Cas B — modèle à convertir" },
+/** Raccourcis de filtre (un clic) : combinés à la recherche et aux listes déroulantes. */
+const RACCOURCIS: { id: string; label: string; aide: string; test: (c: Commande) => boolean }[] = [
+  { id: "toutes", label: "Toutes", aide: "Toutes les commandes, y compris clôturées et annulées", test: () => true },
+  {
+    id: "en_cours",
+    label: "En cours",
+    aide: "Ni clôturées ni annulées",
+    test: (c) => c.statut !== STATUTS.CLOTUREE && c.statut !== STATUTS.ANNULEE,
+  },
+  {
+    id: "production",
+    label: "Technique & production",
+    aide: "Confirmées (service technique) ou en production",
+    test: (c) => c.statut === STATUTS.CONFIRMEE || c.statut === STATUTS.EN_PRODUCTION,
+  },
+  {
+    id: "a_livrer",
+    label: "À livrer",
+    aide: "Prêtes pour livraison, bon de livraison émis ou expédiées",
+    test: (c) =>
+      c.statut === STATUTS.PRETE_LIVRAISON || c.statut === STATUTS.BL_EMIS || c.statut === STATUTS.EXPEDIEE,
+  },
+  {
+    id: "impayees",
+    label: "Impayées",
+    aide: "Reste à payer supérieur à 0 (hors annulées)",
+    test: (c) => c.statut !== STATUTS.ANNULEE && Number(c.reste_a_payer) > 0,
+  },
+  {
+    id: "a_facturer",
+    label: "À facturer",
+    aide: "Soldées, sans facture : à cocher pour une facture groupée",
+    test: (c) =>
+      peutFacturer({
+        statut: c.statut,
+        prix: Number(c.prix_chip7),
+        reste: Number(c.reste_a_payer),
+        factureActive: Boolean(c.facture_active),
+      }),
+  },
+  { id: "cloturees", label: "Clôturées", aide: "Clôturées et soldées", test: (c) => c.statut === STATUTS.CLOTUREE },
+  { id: "annulees", label: "Annulées", aide: "Commandes annulées", test: (c) => c.statut === STATUTS.ANNULEE },
 ];
-
-interface Client {
-  id: number;
-  nom: string;
-}
 
 export default function CommandesPage() {
   const [commandes, setCommandes] = useState<Commande[]>([]);
-  const [clients, setClients] = useState<Client[]>([]);
   const [search, setSearch] = useState("");
+  // Par défaut : les commandes en cours (ni clôturées ni annulées)
+  const [raccourci, setRaccourci] = useState("en_cours");
   const [statutFilter, setStatutFilter] = useState("all");
   const [financeFilter, setFinanceFilter] = useState("all");
-  const [editing, setEditing] = useState<Commande | null>(null);
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
+  // Commandes cochées pour une facture groupée
+  const [selection, setSelection] = useState<number[]>([]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [cmdRes, cliRes] = await Promise.all([
-      fetch("/api/commandes"),
-      fetch("/api/clients"),
-    ]);
-    const cmdData = await cmdRes.json();
-    const cliData = await cliRes.json();
-    setCommandes(Array.isArray(cmdData) ? cmdData : []);
-    setClients(Array.isArray(cliData) ? cliData : []);
+    const cmdData = await fetch("/api/commandes").then((r) => r.json());
+    // Un dossier n'est une commande qu'une fois le devis accepté : le reste est dans « Devis »
+    setCommandes(
+      Array.isArray(cmdData)
+        ? cmdData.filter(
+            (c: Commande) =>
+              !auStadeDevis({ statut: c.statut, dateConfirmation: c.date_confirmation, origine: c.origine })
+          )
+        : []
+    );
+    setSelection([]);
     setLoading(false);
   }, []);
 
@@ -120,33 +153,46 @@ export default function CommandesPage() {
       (c.client_nom || "").toLowerCase().includes(search.toLowerCase());
     const matchStatut = statutFilter === "all" || c.statut === statutFilter;
     const matchFinance = financeFilter === "all" || c.statut_financier === financeFilter;
-    return matchSearch && matchStatut && matchFinance;
+    const matchRaccourci = RACCOURCIS.find((r) => r.id === raccourci)?.test(c) ?? true;
+    return matchSearch && matchStatut && matchFinance && matchRaccourci;
   });
+
+  const raccourciActif = RACCOURCIS.find((r) => r.id === raccourci);
+  const filtresActifs = raccourci !== "toutes" || statutFilter !== "all" || financeFilter !== "all" || !!search;
+  function toutAfficher() {
+    setRaccourci("toutes");
+    setStatutFilter("all");
+    setFinanceFilter("all");
+    setSearch("");
+  }
+
+  // Un raccourci remplace les listes déroulantes (sinon leur combinaison donne souvent une liste vide)
+  function choisirRaccourci(id: string) {
+    setRaccourci(id);
+    setStatutFilter("all");
+    setFinanceFilter("all");
+  }
 
   // Statuts financiers présents dans la liste (valeurs calculées par l'API), dans l'ordre de lib/finance-statut
   const statutsFinanciers = LISTE_STATUTS_FINANCIERS.filter((s) => commandes.some((c) => c.statut_financier === s));
 
-  async function handleUpdate(id: number, data: any) {
-    const res = await fetch(`/api/commandes/${id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    const result = await res.json();
-    if (!res.ok) {
-      toast({ title: "Erreur", description: result.error, variant: "error" });
-      return;
-    }
-    toast({ title: "Commande mise à jour", variant: "success" });
-    setEditing(null);
-    load();
-  }
+  const facturable = (c: Commande): CommandeFacturable => ({
+    id: c.id,
+    numeroCommande: c.numero_commande,
+    clientId: c.client_id,
+    statut: c.statut,
+    prix: Number(c.prix_chip7),
+    reste: Number(c.reste_a_payer),
+    factureActive: Boolean(c.facture_active),
+  });
+  const selectionnees = commandes.filter((c) => selection.includes(c.id)).map(facturable);
+  const basculer = (id: number) => setSelection((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
 
-  async function handleDelete(id: number) {
-    if (!confirm("Supprimer cette commande ? Cette action est irréversible.")) return;
+  async function handleDelete(id: number, numero: string) {
+    if (!confirm(`Supprimer définitivement la commande ${numero} ? Ses fichiers et son historique seront perdus.`)) return;
     const res = await fetch(`/api/commandes/${id}`, { method: "DELETE" });
     if (res.ok) {
-      toast({ title: "Commande supprimée", variant: "success" });
+      toast({ title: `Commande ${numero} supprimée`, variant: "success" });
       load();
     } else {
       const result = await res.json().catch(() => ({}));
@@ -161,22 +207,33 @@ export default function CommandesPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Commandes</h1>
           <p className="text-sm text-muted-foreground">
-            {commandes.length} commande(s) au total
+            {loading
+              ? "Chargement…"
+              : filtresActifs
+                ? `${filtered.length} affichée${filtered.length > 1 ? "s" : ""} sur ${commandes.length}`
+                : `${commandes.length} commande${commandes.length > 1 ? "s" : ""}`}
+            {" · "}une commande naît d&apos;un devis accepté par le client
           </p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm">
-            <Printer className="h-4 w-4" />
-            Situation du jour
-          </Button>
-          <Button variant="outline" size="sm">
-            <FileText className="h-4 w-4" />
-            Fiche technique
-          </Button>
+          <BoutonFacturerSelection selection={selectionnees} onDone={load} />
+          {/* Pas encore branchés : désactivés plutôt que des boutons qui ne font rien */}
+          <span title="Pas encore disponible">
+            <Button variant="outline" size="sm" disabled>
+              <Printer className="h-4 w-4" />
+              Situation du jour
+            </Button>
+          </span>
+          <span title="Pas encore disponible">
+            <Button variant="outline" size="sm" disabled>
+              <FileText className="h-4 w-4" />
+              Fiche technique
+            </Button>
+          </span>
           <Button asChild>
-            <Link href="/app/commandes/nouvelle">
+            <Link href="/app/devis/nouveau" title="Une commande naît d'un devis accepté par le client">
               <Plus className="h-4 w-4" />
-              Nouvelle commande
+              Nouveau devis
             </Link>
           </Button>
         </div>
@@ -184,6 +241,34 @@ export default function CommandesPage() {
 
       {/* Filters */}
       <Card>
+        <div className="flex flex-wrap gap-2 border-b p-4 pb-3" role="group" aria-label="Filtres rapides">
+          {RACCOURCIS.map((r) => {
+            const nb = commandes.filter(r.test).length;
+            // Raccourci sans commande : masqué, sauf « Toutes », « En cours » (défaut) et celui choisi
+            if (nb === 0 && r.id !== "toutes" && r.id !== "en_cours" && r.id !== raccourci) return null;
+            const actif = raccourci === r.id;
+            return (
+              <Button
+                key={r.id}
+                size="sm"
+                variant={actif ? "default" : "outline"}
+                aria-pressed={actif}
+                title={r.aide}
+                className="h-8 rounded-full"
+                onClick={() => choisirRaccourci(r.id)}
+              >
+                {r.label}
+                <span
+                  className={`rounded-full px-1.5 text-xs tabular-nums ${
+                    actif ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"
+                  }`}
+                >
+                  {nb}
+                </span>
+              </Button>
+            );
+          })}
+        </div>
         <CardContent className="flex flex-wrap items-center gap-3 p-4">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -196,11 +281,15 @@ export default function CommandesPage() {
           </div>
           <select
             value={statutFilter}
-            onChange={(e) => setStatutFilter(e.target.value)}
-            className="h-11 rounded-md border border-input bg-white px-3 text-sm"
+            onChange={(e) => {
+              setStatutFilter(e.target.value);
+              setRaccourci("toutes");
+            }}
+            className="h-11 rounded-md border border-input bg-background px-3 text-sm"
+            aria-label="Statut de la commande"
           >
             <option value="all">Tous les statuts</option>
-            {STATUTS_COMMANDE.map((s) => (
+            {STATUTS_LISTE.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
@@ -209,8 +298,11 @@ export default function CommandesPage() {
           {statutsFinanciers.length > 0 && (
             <select
               value={financeFilter}
-              onChange={(e) => setFinanceFilter(e.target.value)}
-              className="h-11 rounded-md border border-input bg-white px-3 text-sm"
+              onChange={(e) => {
+                setFinanceFilter(e.target.value);
+                setRaccourci("toutes");
+              }}
+              className="h-11 rounded-md border border-input bg-background px-3 text-sm"
               aria-label="Statut financier"
             >
               <option value="all">Tous les statuts financiers</option>
@@ -230,13 +322,16 @@ export default function CommandesPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-8" title="Cocher des commandes soldées d'un même client pour les facturer ensemble">
+                  <span className="sr-only">Facturer</span>
+                </TableHead>
                 <TableHead>N° commande</TableHead>
                 <TableHead>Fichier</TableHead>
                 <TableHead>Client</TableHead>
                 <TableHead>Date</TableHead>
                 <TableHead>Statut</TableHead>
                 <TableHead>Finance</TableHead>
-                <TableHead className="text-right">Prix</TableHead>
+                <TableHead className="text-right">Montant dû</TableHead>
                 <TableHead className="text-right">Versé</TableHead>
                 <TableHead className="text-right">Reste</TableHead>
                 <TableHead className="text-center">Actions</TableHead>
@@ -245,19 +340,46 @@ export default function CommandesPage() {
             <TableBody>
               {loading ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={11} className="text-center text-muted-foreground py-8">
                     Chargement…
                   </TableCell>
                 </TableRow>
               ) : filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
-                    Aucune commande trouvée.
+                  <TableCell colSpan={11} className="py-8 text-center text-muted-foreground">
+                    {commandes.length === 0 ? (
+                      "Aucune commande pour l'instant : une commande apparaît ici quand un devis est accepté par le client."
+                    ) : (
+                      <div className="space-y-2">
+                        <p>
+                          Aucune commande
+                          {raccourci !== "toutes" && raccourciActif ? ` « ${raccourciActif.label} »` : ""}
+                          {statutFilter !== "all" ? ` au statut « ${statutFilter} »` : ""}
+                          {financeFilter !== "all" ? ` en « ${financeFilter} »` : ""}
+                          {search ? ` ne correspond à « ${search} »` : ""}.
+                        </p>
+                        <Button variant="outline" size="sm" onClick={toutAfficher}>
+                          Afficher les {commandes.length} commandes
+                        </Button>
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
               ) : (
                 filtered.map((cmd) => (
                   <TableRow key={cmd.id}>
+                    <TableCell>
+                      {peutFacturer(facturable(cmd)) && (
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-input"
+                          checked={selection.includes(cmd.id)}
+                          onChange={() => basculer(cmd.id)}
+                          aria-label={`Facturer ${cmd.numero_commande}`}
+                          title="Soldée, sans facture : cochez pour la regrouper sur une facture"
+                        />
+                      )}
+                    </TableCell>
                     <TableCell className="font-mono text-xs font-medium">
                       <Link href={`/app/commandes/${cmd.id}`} className="text-primary hover:underline">
                         {cmd.numero_commande}
@@ -270,7 +392,11 @@ export default function CommandesPage() {
                       <div className="flex items-center gap-1.5">
                         {cmd.nom_fichier}
                         {cmd.nb_fichiers > 0 && (
-                          <Badge variant="neutral" className="text-[10px]">
+                          <Badge
+                            variant="neutral"
+                            className="text-[10px]"
+                            title={`${cmd.nb_fichiers} fichier${cmd.nb_fichiers > 1 ? "s" : ""} joint${cmd.nb_fichiers > 1 ? "s" : ""}`}
+                          >
                             {cmd.nb_fichiers} 📎
                           </Badge>
                         )}
@@ -306,14 +432,22 @@ export default function CommandesPage() {
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-center gap-1">
-                        <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setEditing(cmd)}>
-                          <Pencil className="h-3.5 w-3.5" />
+                        <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
+                          <Link
+                            href={`/app/commandes/${cmd.id}/modifier`}
+                            aria-label={`Modifier ${cmd.numero_commande}`}
+                            title="Modifier"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Link>
                         </Button>
                         <Button
                           variant="ghost"
                           size="icon"
                           className="h-8 w-8 text-destructive"
-                          onClick={() => handleDelete(cmd.id)}
+                          aria-label={`Supprimer ${cmd.numero_commande}`}
+                          title="Supprimer"
+                          onClick={() => handleDelete(cmd.id, cmd.numero_commande)}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
@@ -326,201 +460,6 @@ export default function CommandesPage() {
           </Table>
         </CardContent>
       </Card>
-
-      {/* Edit Dialog — la création se fait sur /commandes/nouvelle */}
-      <CommandeDialog
-        open={!!editing}
-        commande={editing}
-        clients={clients}
-        onClose={() => setEditing(null)}
-        onSave={(data) => editing && handleUpdate(editing.id, data)}
-      />
     </div>
-  );
-}
-
-function CommandeDialog({
-  open,
-  commande,
-  clients,
-  onClose,
-  onSave,
-}: {
-  open: boolean;
-  commande: Commande | null;
-  clients: Client[];
-  onClose: () => void;
-  onSave: (data: any) => void;
-}) {
-  const [form, setForm] = useState<any>({});
-  useEffect(() => {
-    setForm(
-      commande
-        ? {
-            clientId: commande.client_id,
-            nomFichier: commande.nom_fichier,
-            dateCommande: commande.date_commande?.split("T")[0] || "",
-            typeEntree: commande.type_entree,
-            avecFacture: commande.avec_facture,
-            typeCarton: commande.type_carton || "",
-            typeMachine: commande.type_machine || "",
-            longueurMm: commande.longueur_mm || "",
-            largeurMm: commande.largeur_mm || "",
-            prixChip7: commande.prix_chip7 || "",
-            verse: commande.verse || "",
-            delaiEnlevementJ: commande.delai_enlevement_j || 0,
-            observation: commande.observation || "",
-            fichierRecu: commande.fichier_recu,
-          }
-        : {
-            dateCommande: new Date().toISOString().split("T")[0],
-            delaiEnlevementJ: 0,
-            fichierRecu: false,
-          }
-    );
-  }, [commande, open]);
-
-  const update = (key: string, value: any) => setForm({ ...form, [key]: value });
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {commande ? "Modifier la commande" : "Nouvelle commande"}
-          </DialogTitle>
-        </DialogHeader>
-        <div className="grid gap-4 py-2">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Client</Label>
-              <select
-                value={form.clientId || ""}
-                onChange={(e) => update("clientId", e.target.value ? Number(e.target.value) : null)}
-                className="flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm"
-              >
-                <option value="">— Sans client —</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>{c.nom}</option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <Label>Nom du fichier *</Label>
-              <Input
-                value={form.nomFichier || ""}
-                onChange={(e) => update("nomFichier", e.target.value)}
-                placeholder="ex. FORME-123"
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Date</Label>
-              <Input
-                type="date"
-                value={form.dateCommande || ""}
-                onChange={(e) => update("dateCommande", e.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>Type d'entrée</Label>
-              <select
-                value={form.typeEntree || "TRACE_FOURNI"}
-                onChange={(e) => update("typeEntree", e.target.value)}
-                className="flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm"
-              >
-                {TYPES_ENTREE.map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label>Type carton</Label>
-              <Input value={form.typeCarton || ""} onChange={(e) => update("typeCarton", e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Type machine</Label>
-              <Input value={form.typeMachine || ""} onChange={(e) => update("typeMachine", e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Délai enlèvement (j)</Label>
-              <Input
-                type="number"
-                value={form.delaiEnlevementJ || 0}
-                onChange={(e) => update("delaiEnlevementJ", Number(e.target.value))}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Longueur (mm)</Label>
-              <Input type="number" value={form.longueurMm || ""} onChange={(e) => update("longueurMm", e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label>Largeur (mm)</Label>
-              <Input type="number" value={form.largeurMm || ""} onChange={(e) => update("largeurMm", e.target.value)} />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Prix CHIP7 (DA)</Label>
-              <Input type="number" step="0.01" value={form.prixChip7 || ""} onChange={(e) => update("prixChip7", Number(e.target.value))} />
-              {commande && (
-                <p className="text-xs text-muted-foreground">
-                  Commande avec devis accepté : le montant vient du devis, il se modifie par un avenant (fiche commande).
-                </p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label>Versement initial (DA)</Label>
-              <Input type="number" step="0.01" value={form.verse || ""} onChange={(e) => update("verse", Number(e.target.value))} disabled={!!commande} />
-            </div>
-          </div>
-          <div className="space-y-2">
-            <Label>Observation</Label>
-            <textarea
-              value={form.observation || ""}
-              onChange={(e) => update("observation", e.target.value)}
-              className="flex min-h-[60px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
-              rows={2}
-            />
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.fichierRecu || false}
-              onChange={(e) => update("fichierRecu", e.target.checked)}
-              className="h-4 w-4 rounded border-input"
-            />
-            Fichier reçu
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.avecFacture || false}
-              onChange={(e) => update("avecFacture", e.target.checked)}
-              className="h-4 w-4 rounded border-input"
-            />
-            Avec facture (TVA) — décocher pour un paiement en espèces sans facture
-          </label>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Annuler</Button>
-          <Button
-            onClick={() => {
-              if (!commande) return onSave(form);
-              const { prixChip7, ...reste } = form;
-              const prixModifie = Number(prixChip7 || 0) !== Number(commande.prix_chip7 || 0);
-              onSave(prixModifie ? form : reste);
-            }}
-          >
-            {commande ? "Mettre à jour" : "Créer"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

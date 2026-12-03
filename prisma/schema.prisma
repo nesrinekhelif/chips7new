@@ -27,12 +27,17 @@ model Client {
   contour         String?
   modePaiement    String            @default("Espece") @map("mode_paiement")
   coefficientMarge Float           @default(1) @map("coefficient_marge")
+  // Crédit client (lib/credit) : null = pas de limite. Plafond d'encours HT en DA (0 : paiement d'avance) et
+  // délai de paiement toléré en jours ; au-delà, la confirmation d'un devis est bloquée (dérogation gérant)
+  plafondCreance  Decimal?          @map("plafond_creance") @db.Decimal(14, 2)
+  delaiPaiementJours Int?           @map("delai_paiement_jours")
   dateCreation    DateTime          @default(now()) @map("date_creation")
 
   commandes       Commande[]
   devis           Devis[]
   versements      Versement[]
   interactions    ClientInteraction[]
+  bonsLivraison   BonLivraison[]
 
   @@map("clients")
 }
@@ -72,6 +77,8 @@ model Commande {
   dateLivraison        DateTime?         @map("date_livraison")
   observation          String?
   delaiEnlevementJ     Int               @default(0) @map("delai_enlevement_j")
+  // Position de la carte dans sa colonne du pipeline (/app/kanban) ; null : après les cartes classées
+  ordreKanban          Int?              @map("ordre_kanban")
 
   // ── Procédure CHIP7-PROC-CMD-001 (voir src/lib/workflow.ts) ──
   // Étape 1 — réception
@@ -222,9 +229,30 @@ model DevisLigne {
 
   devis        Devis    @relation(fields: [devisId], references: [id], onDelete: Cascade)
   article      Article? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  // Ligne d'article composé : détail interne (le client ne voit que la ligne et son prix)
+  composants   DevisLigneComposant[]
 
   @@index([devisId], map: "idx_devis_lignes_devis")
   @@map("devis_lignes")
+}
+
+// Composant d'une ligne d'article composé : quantités saisies dans le devis.
+// Prix unitaire de la ligne = somme des composants × quantités (lib/articles-composes).
+model DevisLigneComposant {
+  id           Int        @id @default(autoincrement())
+  ligneId      Int        @map("ligne_id")
+  articleId    Int?       @map("article_id")
+  designation  String
+  typeCalcul   String     @map("type_calcul")
+  quantite     Float
+  prixUnitaire Decimal    @map("prix_unitaire") @db.Decimal(14, 2)
+  totalLigne   Decimal    @map("total_ligne") @db.Decimal(14, 2)
+
+  ligne        DevisLigne @relation(fields: [ligneId], references: [id], onDelete: Cascade)
+  article      Article?   @relation(fields: [articleId], references: [id], onDelete: SetNull)
+
+  @@index([ligneId], map: "idx_devis_lignes_composants_ligne")
+  @@map("devis_lignes_composants")
 }
 
 // ─────────────────────────── Articles & Stock ───────────────────────────
@@ -238,12 +266,32 @@ model Article {
   suiviStock         Boolean @default(false) @map("suivi_stock")
   quantiteDisponible Float   @default(0) @map("quantite_disponible")
   seuilAlerte        Float?   @map("seuil_alerte")
+  // Article composé : modèle des composants proposés ; les quantités se saisissent dans chaque ligne de devis
+  compose            Boolean  @default(false)
   createdAt          DateTime @default(now()) @map("created_at")
 
   devisLignes        DevisLigne[]
   mouvements         ArticleMouvement[]
+  composants         ArticleComposant[] @relation("ArticleCompose")
+  utiliseDans        ArticleComposant[] @relation("ArticleComposant")
+  devisComposants    DevisLigneComposant[]
 
   @@map("articles")
+}
+
+// Composant d'un article composé : un article simple et sa quantité par unité d'article composé
+model ArticleComposant {
+  id          Int     @id @default(autoincrement())
+  articleId   Int     @map("article_id")
+  composantId Int     @map("composant_id")
+  quantite    Float
+
+  article     Article @relation("ArticleCompose", fields: [articleId], references: [id], onDelete: Cascade)
+  composant   Article @relation("ArticleComposant", fields: [composantId], references: [id], onDelete: Restrict)
+
+  @@unique([articleId, composantId], map: "uq_articles_composants")
+  @@index([composantId], map: "idx_articles_composants_composant")
+  @@map("articles_composants")
 }
 
 model ArticleMouvement {
@@ -419,12 +467,16 @@ model Parametres {
   tauxTva           Float    @default(19) @map("taux_tva") // appliqué seulement aux commandes avec facture
   validiteDevisJ    Int      @default(30) @map("validite_devis_j")
   delaiEnvoiDevisH  Int      @default(24) @map("delai_envoi_devis_h")
+  delaiMaxEtapeJ    Int      @default(2) @map("delai_max_etape_j") // « Ma file » : au-delà, la commande est signalée en retard
   acomptePctDefaut  Float    @default(0) @map("acompte_pct_defaut") // acompte proposé sur un nouveau devis
   raisonSociale     String   @default("CHIP7 SYSTEMS") @map("raison_sociale")
   adresse           String?
   telephone         String?
   email             String?
   identifiantFiscal String?  @map("identifiant_fiscal")
+  // Numérotation des factures : modèle ({NNNNN} numéro, {AA}/{AAAA} année) et numéro de départ (plancher du prochain numéro)
+  factureModele       String @default("FAC {NNNNN}/{AA}") @map("facture_modele")
+  factureNumeroDepart Int    @default(1) @map("facture_numero_depart")
   // Listes proposées dans les commandes et les fiches client (src/lib/listes.ts)
   typesMachine      String[] @default([]) @map("types_machine")
   typesCarton       String[] @default([]) @map("types_carton")
@@ -463,6 +515,21 @@ model Utilisateur {
   @@map("utilisateurs")
 }
 
+// Droits par rôle métier et par module, modifiables depuis la page « Rôles et permissions ».
+// Une ligne absente = droits par défaut définis dans src/lib/rbac.ts.
+model RolePermission {
+  role        String // rôle métier (gerant, administration…) ou "aucun"
+  module      String
+  lecture     Boolean  @default(false)
+  ecriture    Boolean  @default(false)
+  suppression Boolean  @default(false)
+  modifiePar  String?  @map("modifie_par")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@id([role, module])
+  @@map("role_permissions")
+}
+
 // ─────────────────────────── Fichiers (MinIO) ───────────────────────────
 
 model CommandeFichier {
@@ -485,13 +552,15 @@ model CommandeFichier {
 // ─────────────────────────── Documents figés (OP, BL) ───────────────────────────
 // Instantané émis par une action de la procédure (src/lib/documents.ts) : OP 01545/26, BL 01545/26 v2…
 // Un seul document actif (annule_le nul) par commande et par type ; une réémission annule le précédent.
+// BL groupé (bons_livraison) : un document BL par commande du bon, qui porte le numéro du bon (BL 00001/26).
 
 model DocumentCommande {
   id              Int       @id @default(autoincrement())
   commandeId      Int       @map("commande_id")
   type            String    // OP | BL
-  numero          String    @unique
+  numero          String    // unique sauf pour les BL d'un même bon groupé
   version         Int       @default(1)
+  bonLivraisonId  Int?      @map("bon_livraison_id")
   donnees         Json      // instantané (DonneesOP | DonneesBL)
   emisLe          DateTime  @default(now()) @map("emis_le")
   emisPar         String?   @map("emis_par")
@@ -499,20 +568,53 @@ model DocumentCommande {
   motifAnnulation String?   @map("motif_annulation")
 
   commande        Commande  @relation(fields: [commandeId], references: [id], onDelete: Cascade)
+  bonLivraison    BonLivraison? @relation(fields: [bonLivraisonId], references: [id], onDelete: SetNull)
 
   @@unique([commandeId, type, version])
   @@index([commandeId])
+  @@index([numero])
+  @@index([bonLivraisonId])
   @@map("documents_commande")
+}
+
+// ─────────────────────────── Bons de livraison groupés ───────────────────────────
+// Un bon pour une ou plusieurs commandes d'un même client : BL 00001/26 (suite propre, src/lib/numerotation.ts).
+// Chaque commande du bon a son document BL (documents_commande, même numéro) : facture, CA et clôture le lisent.
+// Annulé (motif), jamais supprimé. Suivi : remise au livreur puis livraison, appliqués à toutes ses commandes.
+
+model BonLivraison {
+  id               Int       @id @default(autoincrement())
+  numero           String    @unique
+  clientId         Int?      @map("client_id")
+  modeReception    String    @map("mode_reception") // RETRAIT | LIVRAISON
+  adresseLivraison String?   @map("adresse_livraison")
+  observation      String?
+  emisLe           DateTime  @default(now()) @map("emis_le")
+  emisPar          String?   @map("emis_par")
+  livreurNom       String?   @map("livreur_nom")
+  creneau          String?
+  expedieLe        DateTime? @map("expedie_le")
+  livreLe          DateTime? @map("livre_le")
+  recuParNom       String?   @map("recu_par_nom")
+  annuleLe         DateTime? @map("annule_le")
+  motifAnnulation  String?   @map("motif_annulation")
+
+  client           Client?   @relation(fields: [clientId], references: [id])
+  documents        DocumentCommande[]
+
+  @@index([clientId])
+  @@map("bons_livraison")
 }
 
 // ─────────────────────────── Factures ───────────────────────────
 // Commandes « avec facture » : FAC 00012/26 (suite propre sans trou, src/lib/numerotation.ts).
 // Instantané figé à l'émission (src/lib/factures.ts). Jamais supprimée : annulée (gérant, motif) puis réémise.
+// Facture groupée (plusieurs commandes d'un client) : une ligne par commande, même numéro ; l'annulation vaut pour toutes.
 
 model Facture {
   id              Int       @id @default(autoincrement())
   commandeId      Int       @map("commande_id")
-  numero          String    @unique
+  numero          String    // identique pour les commandes d'une facture groupée (une ligne par commande)
   dateEmission    DateTime  @default(now()) @map("date_emission")
   emisPar         String?   @map("emis_par")
   devisId         Int?      @map("devis_id")   // version de devis acceptée facturée
@@ -529,7 +631,9 @@ model Facture {
   commande        Commande  @relation(fields: [commandeId], references: [id])
   devis           Devis?    @relation(fields: [devisId], references: [id], onDelete: SetNull)
 
+  @@unique([numero, commandeId])
   @@index([commandeId])
+  @@index([numero])
   @@map("factures")
 }
 

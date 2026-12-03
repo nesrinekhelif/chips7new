@@ -8,7 +8,7 @@ WORKDIR /app
 # Install dependencies
 FROM base AS deps
 COPY package.json package-lock.json* ./
-RUN npm install
+RUN npm ci
 
 # Build
 FROM base AS builder
@@ -20,6 +20,8 @@ RUN npm run build
 # Runner
 FROM base AS runner
 ENV NODE_ENV=production
+# Ghostscript : aperçu des fichiers EPS / PS / AI (conversion en PDF, voir src/lib/apercu-serveur.ts)
+RUN apk add --no-cache ghostscript
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
 

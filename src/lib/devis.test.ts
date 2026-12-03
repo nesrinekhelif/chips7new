@@ -67,9 +67,10 @@ describe("calculerDevis", () => {
 
 describe("numeroDevis", () => {
   it("reprend le code commande, suffixe la version à partir de 2", () => {
-    expect(numeroDevis("01545/26")).toBe("DEV 01545/26");
-    expect(numeroDevis("01545/26", 1)).toBe("DEV 01545/26");
-    expect(numeroDevis("01545/26", 2)).toBe("DEV 01545/26 v2");
+    expect(numeroDevis("C12/2026")).toBe("D12/2026");
+    expect(numeroDevis("C12/2026", 1)).toBe("D12/2026");
+    expect(numeroDevis("C12/2026", 2)).toBe("D12/2026 v2");
+    expect(numeroDevis("01545/26")).toBe("D01545/26");
   });
 });
 

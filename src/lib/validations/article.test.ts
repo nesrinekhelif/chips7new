@@ -23,6 +23,7 @@ describe("articleCreationSchema (POST /api/articles)", () => {
       suiviStock: false,
       quantiteDisponible: 0,
       seuilAlerte: null,
+      compose: false,
     });
   });
 
@@ -45,6 +46,7 @@ describe("articleCreationSchema (POST /api/articles)", () => {
       suiviStock: true,
       quantiteDisponible: 40,
       seuilAlerte: 5,
+      compose: false,
     });
   });
 

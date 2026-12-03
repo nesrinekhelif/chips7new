@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription,
 } from "@/components/ui/dialog";
-import { CheckCircle2, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, ShieldAlert, XCircle } from "lucide-react";
 import { useToast } from "@/components/ui/toast";
 import type { Champ, Condition, Saisie } from "@/lib/workflow";
 
@@ -23,7 +23,18 @@ export interface ActionProposee {
   roles: string[];
   champs: Champ[];
   conditions: Condition[];
+  /** Mises en garde non bloquantes (ex. acompte non encaissé). */
+  avertissements?: string[];
   autorise: boolean;
+  /** Contrôle de crédit client (plafond de créance, délai de paiement) ; null si l'action n'en a pas. */
+  credit?: CreditAction | null;
+}
+
+export interface CreditAction {
+  bloque: boolean;
+  raisons: string[];
+  /** L'utilisateur est gérant ou administrateur : il peut passer outre avec un motif. */
+  peutDeroger: boolean;
 }
 
 const selectClass = "flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm";
@@ -40,6 +51,21 @@ export function ConditionsListe({ conditions }: { conditions: Condition[] }) {
             <XCircle className="h-3.5 w-3.5 shrink-0 text-destructive" />
           )}
           <span className={c.ok ? "text-muted-foreground" : "text-foreground"}>{c.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Mises en garde d'une action : affichées, jamais bloquantes. */
+export function AvertissementsListe({ avertissements }: { avertissements?: string[] }) {
+  if (!avertissements || avertissements.length === 0) return null;
+  return (
+    <ul className="space-y-1 text-xs text-amber-700">
+      {avertissements.map((a) => (
+        <li key={a} className="flex items-center gap-1.5">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          <span>{a}</span>
         </li>
       ))}
     </ul>
@@ -66,7 +92,11 @@ export function ActionDialog({
   }, [action]);
 
   if (!action) return null;
-  const bloque = action.conditions.some((c) => !c.ok);
+  const credit = action.credit?.bloque ? action.credit : null;
+  // Crédit franchi : seul le gérant / l'administrateur passe, avec un motif
+  const creditOk =
+    !credit || (credit.peutDeroger && saisie.derogation === true && String(saisie.motifDerogation ?? "").trim() !== "");
+  const bloque = action.conditions.some((c) => !c.ok) || !creditOk;
   const maj = (cle: string, v: string | number | boolean) => setSaisie((s) => ({ ...s, [cle]: v }));
 
   async function valider() {
@@ -103,6 +133,48 @@ export function ActionDialog({
             <div className="rounded-md bg-muted/50 p-3">
               <p className="mb-2 text-xs font-semibold">Conditions</p>
               <ConditionsListe conditions={action.conditions} />
+            </div>
+          )}
+          <AvertissementsListe avertissements={action.avertissements} />
+          {credit && (
+            <div role="alert" className="space-y-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+              <p className="flex items-center gap-1.5 font-semibold">
+                <ShieldAlert className="h-4 w-4 shrink-0" /> Crédit client dépassé
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-xs">
+                {credit.raisons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+              {credit.peutDeroger ? (
+                <div className="space-y-2">
+                  <label className="flex items-start gap-2 text-xs font-medium">
+                    <input
+                      type="checkbox"
+                      checked={saisie.derogation === true}
+                      onChange={(e) => maj("derogation", e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-input"
+                    />
+                    <span>Accorder une dérogation pour cette commande</span>
+                  </label>
+                  {saisie.derogation === true && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="champ-motifDerogation">Motif de la dérogation *</Label>
+                      <Textarea
+                        id="champ-motifDerogation"
+                        rows={2}
+                        value={String(saisie.motifDerogation ?? "")}
+                        onChange={(e) => maj("motifDerogation", e.target.value)}
+                      />
+                      <p className="text-xs">Le motif est conservé dans l&apos;historique de la commande.</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs">
+                  Seul le gérant ou l&apos;administrateur peut accorder une dérogation : demandez-lui de confirmer cette commande.
+                </p>
+              )}
             </div>
           )}
           {action.vers && (

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: chip7
+          POSTGRES_PASSWORD: chip7ci
+          POSTGRES_DB: chip7
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U chip7"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://chip7:chip7ci@localhost:5432/chip7?schema=public
+      RECETTE_DATABASE_URL: postgresql://chip7:chip7ci@localhost:5432/chip7_recette?schema=public
+      NEXTAUTH_SECRET: ci-secret-ci-secret-ci-secret-ci-secret
+      NEXTAUTH_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - name: Migrations sur la base applicative
+        run: npx prisma migrate deploy
+      - name: Recette de bout en bout
+        run: npm run test:recette
+      - run: npm run build

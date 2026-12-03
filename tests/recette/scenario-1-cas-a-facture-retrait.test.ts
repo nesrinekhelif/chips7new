@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   agir,
   code,
+  codeCommande,
   creerClient,
   creerCommande,
   deposerFichier,
@@ -28,13 +29,14 @@ import {
 } from "./outils";
 
 const SOLDE = "Solde financier encaissé (reste à payer = 0)";
-const FACTURE = "Facture émise";
+// Condition d'émission de la facture (elle n'est plus une condition de clôture)
+const SOLDEE = "Commande soldée (reste à payer = 0)";
 const RAPPROCHEMENT = "Rapprochement devis / facture / encaissé sans écart";
 
 describe("Scénario 1 — cas A, avec facture, retrait client", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
 
   // Coefficient client 1,2 : (1,5 × 40 000 + 5 000) × 1,2 = 78 000 HT ; TVA 19 % = 14 820 ; TTC = 92 820
   const LIGNES = [
@@ -118,7 +120,7 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
 
     const saisi = ok(await saisirDevis(id, "administration", { lignes: LIGNES, delaiProductionJ: 4, conditionsPaiement: "30 % à la commande" }));
     expect(saisi.courant).toMatchObject({
-      numeroDevis: `DEV ${CODE}`,
+      numeroDevis: `D${CODE.slice(1)}`,
       version: 1,
       statut: "Brouillon",
       coefficient: 1.2, // repris du client
@@ -137,7 +139,7 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
 
     // Le gérant ne valide qu'un devis soumis ; la soumission est réservée à l'administration / au gérant
     refus(await agir(id, "gerant", "valider_devis"), 400, "non applicable");
-    refus(await agir(id, "technique", "soumettre_devis"), 403, "réservée à : administration, gerant");
+    refus(await agir(id, "technique", "soumettre_devis"), 403, "réservée à : administration");
     ok(await agir(id, "administration", "soumettre_devis"));
 
     let devis = (await lireDevis(id)).courant;
@@ -184,9 +186,8 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
     expect((await lireFinance(id)).statutFinancier).toBe("En attente de confirmation");
     expect((await financesClient(clientId)).solde.totalFacture).toBe(0);
 
-    // Confirmation : administration, preuve obligatoire
+    // Confirmation : administration ; preuve facultative depuis le 2026-10-04 (enregistrée si fournie)
     refus(await agir(id, "atelier", "confirmer", { preuve: "accord" }), 403, "réservée à : administration");
-    refus(await agir(id, "administration", "confirmer"), 400, "Champ obligatoire : Preuve de confirmation");
     ok(await agir(id, "administration", "confirmer", { preuve: "Bon de commande signé reçu par email" }));
 
     e = await etat(id);
@@ -277,13 +278,14 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
 
     let e = await etat(id);
     expect(e.etape).toBe(9);
-    expect(e.ids).toEqual(expect.arrayContaining(["planifier_retrait", "remettre_client", "changer_mode", "emettre_facture"]));
+    expect(e.ids).toEqual(expect.arrayContaining(["planifier_retrait", "remettre_client", "changer_mode"]));
     expect(e.ids).not.toContain("expedier"); // réservé au mode livraison
+    expect(e.ids).not.toContain("emettre_facture"); // la facture s'émet une fois la commande soldée
     const doc = (await lireDocuments(id)).actif("BL");
     expect(doc).toMatchObject({ numero: `BL ${CODE}`, version: 1, emisPar: nomDe("administration") });
     expect(doc?.donnees).toMatchObject({
       codeCommande: CODE,
-      numeroDevis: `DEV ${CODE}`,
+      numeroDevis: `D${CODE.slice(1)}`,
       identification: CODE,
       quantite: 2,
       modeReception: "RETRAIT",
@@ -319,49 +321,16 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
     expect(c.date_livraison).toBeTruthy();
   });
 
-  it("étape 11 — facture, versements avec reçus, règle d'or puis clôture", async () => {
-    // Livrée mais ni facturée ni payée : clôture refusée
+  it("étape 11 — versements avec reçus, règle d'or, facture une fois soldée, puis clôture", async () => {
+    // Livrée mais non payée : clôture refusée (la facture n'est plus une condition de clôture)
     let e = await etat(id);
-    expect(e.manquantes("cloturer")).toEqual([SOLDE, FACTURE, RAPPROCHEMENT]);
-    const c1 = refus(await agir(id, "finance", "cloturer"), 400);
-    expect(c1.erreurs).toEqual([SOLDE, FACTURE, RAPPROCHEMENT].map((l) => `Condition non remplie : ${l}`));
-
-    // Facture : finance ou gérant
-    refus(await agir(id, "administration", "emettre_facture"), 403, "réservée à : finance, gerant");
-    const emission = ok(await agir(id, "finance", "emettre_facture"));
-    expect(emission.documents).toEqual([`FAC ${CODE}`]); // suite FAC propre : première facture de l'année
-    expect(emission.nouveauStatut).toBe("Livrée");
-    refus(await agir(id, "finance", "emettre_facture"), 400, "non applicable"); // une seule facture active
-
-    let f = await lireFinance(id);
-    expect(f.statutFinancier).toBe("Facturée — en attente de règlement");
-    expect(f.facture).toMatchObject({
-      numero: `FAC ${CODE}`,
-      actif: true,
-      emisPar: nomDe("finance"),
-      blNumero: `BL ${CODE}`,
-      montantHt: HT,
-      tauxTva: 19,
-      montantTva: TVA,
-      montantTtc: TTC,
-    });
-    expect(f.facture.donnees).toMatchObject({
-      codeCommande: CODE,
-      numeroDevis: `DEV ${CODE}`,
-      numeroBL: `BL ${CODE}`,
-      entreprise: { raisonSociale: "CHIP7 SYSTEMS" },
-      client: { nom: "Cartonnerie Atlas" },
-    });
-    // Coefficient intégré au prix unitaire facturé
-    expect(f.facture.donnees.lignes.map((l: { prixUnitaire: number; totalLigne: number }) => [l.prixUnitaire, l.totalLigne])).toEqual([
-      [48000, 72000],
-      [6000, 6000],
-    ]);
-
-    // Facturée, non payée : clôture toujours refusée
-    e = await etat(id);
     expect(e.manquantes("cloturer")).toEqual([SOLDE, RAPPROCHEMENT]);
-    refus(await agir(id, "finance", "cloturer"), 400, SOLDE);
+    const c1 = refus(await agir(id, "finance", "cloturer"), 400);
+    expect(c1.erreurs).toEqual([SOLDE, RAPPROCHEMENT].map((l) => `Condition non remplie : ${l}`));
+
+    // La facture s'émet une fois la commande soldée (reste à payer = 0)
+    expect(e.ids).not.toContain("emettre_facture");
+    refus(await agir(id, "finance", "emettre_facture"), 400, SOLDEE);
 
     // Versement d'acompte : finance, administration ou gérant
     const acompte = { montant: ACOMPTE, mode: "Virement", reference: "VIR-0457", affectations: [{ commandeId: id, montant: ACOMPTE }] };
@@ -371,15 +340,16 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
     const v1 = ok(await verser(clientId, "finance", acompte), 201);
     expect(v1.numeroRecu).toBe(`REC ${code(1)}`);
 
-    f = await lireFinance(id);
+    let f = await lireFinance(id);
     expect(f.verse).toBe(ACOMPTE);
     expect(f.reste).toBe(TTC - ACOMPTE);
     expect(f.acompte).toEqual({ attendu: ACOMPTE, encaisse: ACOMPTE, restant: 0 });
-    expect(f.statutFinancier).toBe("Facturée — en attente de règlement");
+    expect(f.statutFinancier).toBe("Acompte encaissé");
     expect(f.rapprochement.ok).toBe(false);
-    // Règle d'or : reste à payer > 0 → pas de clôture
+    // Règle d'or : reste à payer > 0 → ni clôture ni facture
     refus(await agir(id, "finance", "cloturer"), 400, SOLDE);
     refus(await agir(id, "gerant", "cloturer"), 400, SOLDE);
+    refus(await agir(id, "finance", "emettre_facture"), 400, SOLDEE);
 
     // Un versement ne dépasse pas le reste à payer de la commande (aucun reçu consommé)
     refus(
@@ -399,13 +369,47 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
     expect(f.rapprochement).toMatchObject({ ok: true, ecarts: [] });
     expect(f.versements.map((v: { numeroRecu: string }) => v.numeroRecu).sort()).toEqual([`REC ${code(1)}`, `REC ${code(2)}`]);
 
+    // Soldée : la facture s'émet (finance ou gérant)
+    e = await etat(id);
+    expect(e.ids).toContain("emettre_facture");
+    refus(await agir(id, "administration", "emettre_facture"), 403, "réservée à : finance, gerant");
+    const emission = ok(await agir(id, "finance", "emettre_facture"));
+    expect(emission.documents).toEqual([`FAC ${code(1)}`]); // suite FAC propre : première facture de l'année
+    expect(emission.nouveauStatut).toBe("Livrée");
+    refus(await agir(id, "finance", "emettre_facture"), 400, "non applicable"); // une seule facture active
+
+    f = await lireFinance(id);
+    expect(f.statutFinancier).toBe("Soldée");
+    expect(f.rapprochement).toMatchObject({ ok: true, ecarts: [] });
+    expect(f.facture).toMatchObject({
+      numero: `FAC ${code(1)}`,
+      actif: true,
+      emisPar: nomDe("finance"),
+      blNumero: `BL ${CODE}`,
+      montantHt: HT,
+      tauxTva: 19,
+      montantTva: TVA,
+      montantTtc: TTC,
+    });
+    expect(f.facture.donnees).toMatchObject({
+      codeCommande: CODE,
+      numeroDevis: `D${CODE.slice(1)}`,
+      numeroBL: `BL ${CODE}`,
+      entreprise: { raisonSociale: "CHIP7 SYSTEMS" },
+      client: { nom: "Cartonnerie Atlas" },
+    });
+    // Coefficient intégré au prix unitaire facturé
+    expect(f.facture.donnees.lignes.map((l: { prixUnitaire: number; totalLigne: number }) => [l.prixUnitaire, l.totalLigne])).toEqual([
+      [48000, 72000],
+      [6000, 6000],
+    ]);
+
     // Toutes les conditions sont remplies : clôture par la finance (pas par l'administration)
     e = await etat(id);
     expect(e.conditions("cloturer")).toEqual([
       "Bon de livraison signé",
       "Tracé archivé (tracé client ou converti déposé)",
       SOLDE,
-      FACTURE,
       RAPPROCHEMENT,
     ]);
     expect(e.manquantes("cloturer")).toEqual([]);
@@ -424,11 +428,11 @@ describe("Scénario 1 — cas A, avec facture, retrait client", () => {
     const docs = await lireDocuments(id);
     expect(docs.numeros("OP")).toEqual([`OP ${CODE}`]);
     expect(docs.numeros("BL")).toEqual([`BL ${CODE}`]);
-    expect(docs.numeros("FAC")).toEqual([`FAC ${CODE}`]);
+    expect(docs.numeros("FAC")).toEqual([`FAC ${code(1)}`]);
     expect(docs.documents.every((d) => d.actif)).toBe(true);
     const devis = await lireDevis(id);
     expect(devis.versions.map((v: { numeroDevis: string; statut: string }) => [v.numeroDevis, v.statut])).toEqual([
-      [`DEV ${CODE}`, "Accepté"],
+      [`D${CODE.slice(1)}`, "Accepté"],
     ]);
 
     // Dossier d'archive : 7 pièces requises (pas de preuve de livraison pour un retrait), toutes présentes

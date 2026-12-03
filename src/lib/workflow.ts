@@ -61,6 +61,11 @@ export const STATUT_INFO: Record<Statut, { phase: Phase | null; badge: string; c
   [STATUTS.ANNULEE]: { phase: null, badge: "badge-danger", couleur: "#d63838", description: "Commande refusée par le client ou abandonnée" },
 };
 
+/** Colonnes du pipeline : les statuts d'une commande proprement dite (« Reçue » et « Devis envoyé » sont des devis). */
+export const STATUTS_PIPELINE: Statut[] = STATUTS_COMMANDE.filter(
+  (s) => s !== STATUTS.RECUE && s !== STATUTS.DEVIS_ENVOYE
+);
+
 /** Commandes « en cours » au sens du KPI : tout ce qui n'est ni clôturé ni annulé. */
 export const STATUTS_NON_CLOTURES: Statut[] = STATUTS_COMMANDE.filter(
   (s) => s !== STATUTS.CLOTUREE && s !== STATUTS.ANNULEE
@@ -123,6 +128,8 @@ export interface Dossier {
   /** Facture active (non annulée) : numéro et montant TTC ; null si aucune. */
   factureNumero?: string | null;
   factureMontantTtc?: number | null;
+  /** Acompte prévu au devis accepté et pas encore encaissé (0 : aucun acompte ou acompte couvert). */
+  acompteRestant?: number;
   accuseEnvoyeLe?: DateLike;
   devisValideLe?: DateLike;
   dateDevisEnvoye?: DateLike;
@@ -137,6 +144,16 @@ export interface Dossier {
   livreurNom?: string | null;
   recuParNom?: string | null;
   blSigneLe?: DateLike;
+}
+
+/**
+ * Dossier encore au stade du devis (pas accepté par le client) : il n'apparaît que dans « Devis ».
+ * Il devient une commande à l'acceptation (action `confirmer`). Un devis refusé (annulé avant
+ * confirmation) reste un devis ; les annulées importées restent des commandes.
+ */
+export function auStadeDevis(c: { statut: string; dateConfirmation?: DateLike; origine?: string }): boolean {
+  if (c.statut === STATUTS.RECUE || c.statut === STATUTS.DEVIS_ENVOYE) return true;
+  return c.statut === STATUTS.ANNULEE && !fait(c.dateConfirmation) && c.origine !== "IMPORT";
 }
 
 export const CAS_B = "MODELE_A_CONVERTIR";
@@ -190,6 +207,10 @@ export interface Champ {
 export interface Condition {
   label: string;
   ok: boolean;
+  /** Rôles qui peuvent lever la condition (« Ma file » : à faire pour eux, en attente pour les autres). */
+  par?: Role[];
+  /** Levée par un dépôt ou une saisie, pas par une action de la procédure : proposée comme tâche à `par`. */
+  saisie?: boolean;
 }
 
 export interface Contexte {
@@ -216,6 +237,8 @@ export interface ActionDef {
   visible?: (d: Dossier) => boolean;
   champs?: Champ[];
   conditions?: (d: Dossier) => Condition[];
+  /** Mises en garde affichées avec l'action, sans la bloquer. */
+  avertissements?: (d: Dossier) => string[];
   /** Contrôles dépendant de la saisie (erreurs supplémentaires de `verifier`). */
   valider?: (d: Dossier, s: Saisie) => string[];
   /** Champs Prisma `Commande` à écrire (hors statut). */
@@ -235,6 +258,11 @@ export interface ActionDef {
   avenant?: "etablir" | "valider";
   /** Facture : `emettre` crée la facture (numéro FAC, instantané) ; `annuler` annule la facture active (motif). */
   facture?: "emettre" | "annuler";
+  /**
+   * Contrôle de crédit client (lib/credit) avant l'action : `nouvelle` ajoute le devis courant à l'encours,
+   * `avenant` l'écart de l'avenant. Bloquant, sauf dérogation du gérant ou de l'administrateur (motif tracé).
+   */
+  controleCredit?: "nouvelle" | "avenant";
   /** Commentaire de l'historique. */
   commentaire?: (d: Dossier, s: Saisie) => string;
 }
@@ -274,6 +302,8 @@ const validerAdresse = (_d: Dossier, s: Saisie) =>
   txt(s, "mode") === "LIVRAISON" && !txt(s, "adresse") ? ["Champ obligatoire : adresse de livraison (mode livraison)"] : [];
 /** Avenant en cours : le devis courant est un brouillon d'avenant. */
 export const avenantEnCours = (d: Dossier) => !!d.devisAvenant && d.devisStatut === DEVIS.BROUILLON;
+/** Commande entièrement encaissée (reste à payer = 0). */
+const soldee = (d: Dossier) => d.prix > 0 && d.reste <= 0.004;
 /** Le montant du devis accepté correspond au montant dû (sinon : avenant requis). */
 const devisConforme = (d: Dossier) =>
   d.devisAccepteMontant !== null &&
@@ -286,22 +316,24 @@ const siActif = (d: Dossier, type: TypeDocument, motifRemplacement: string): Dem
 /** Conditions de clôture — « règle d'or » (section 11 du document). */
 function conditionsCloture(d: Dossier): Condition[] {
   const conds: Condition[] = [
-    { label: "Bon de livraison signé", ok: fait(d.blSigneLe) || estImport(d) },
+    { label: "Bon de livraison signé", ok: fait(d.blSigneLe) || estImport(d), par: ["administration"] },
     {
       label: "Tracé archivé (tracé client ou converti déposé)",
       ok: nbFichiersType(d, "TRACE_CLIENT", "TRACE_CONVERTI") > 0 || estImport(d),
+      par: ["technique", "administration"],
+      saisie: true,
     },
-    { label: "Solde financier encaissé (reste à payer = 0)", ok: d.reste <= 0.004 },
+    { label: "Solde financier encaissé (reste à payer = 0)", ok: d.reste <= 0.004, par: ["finance", "administration"] },
   ];
   if (estImport(d)) return conds;
-  if (d.avecFacture) conds.push({ label: "Facture émise", ok: !!d.factureNumero });
+  // La facture n'est plus une condition de clôture : elle s'émet à la demande une fois la commande soldée
   const r = rapprochement({
     montantDevis: d.devisAccepteMontant ?? null,
     prix: d.prix,
-    montantFacture: d.avecFacture ? (d.factureMontantTtc ?? null) : null,
+    montantFacture: d.factureMontantTtc ?? null,
     encaisse: d.prix - d.reste,
   });
-  conds.push({ label: "Rapprochement devis / facture / encaissé sans écart", ok: r.ok });
+  conds.push({ label: "Rapprochement devis / facture / encaissé sans écart", ok: r.ok, par: ["finance", "gerant"] });
   return conds;
 }
 
@@ -353,12 +385,13 @@ export const ACTIONS: ActionDef[] = [
     description: "Le devis (lignes, coefficient, délai) est proposé au gérant pour validation.",
     etape: 2,
     de: [STATUTS.RECUE],
-    roles: ["administration", "gerant"],
+    // L'administration prépare et soumet ; le gérant valide (ou demande un ajustement)
+    roles: ["administration"],
     visible: (d) => d.devisStatut === DEVIS.BROUILLON,
     conditions: (d) => [
-      { label: "Client identifié", ok: d.clientId !== null },
-      { label: "Au moins une ligne de devis", ok: d.devisNbLignes > 0 },
-      { label: "Montant du devis supérieur à 0", ok: d.devisMontant > 0 },
+      { label: "Client identifié", ok: d.clientId !== null, par: ["administration"], saisie: true },
+      { label: "Au moins une ligne de devis", ok: d.devisNbLignes > 0, par: ["administration"], saisie: true },
+      { label: "Montant du devis supérieur à 0", ok: d.devisMontant > 0, par: ["administration"], saisie: true },
     ],
     effetsDevis: (d, _s, ctx) => ({
       statut: DEVIS.SOUMIS,
@@ -379,8 +412,8 @@ export const ACTIONS: ActionDef[] = [
     roles: ["gerant"],
     visible: (d) => d.devisStatut === DEVIS.SOUMIS,
     conditions: (d) => [
-      { label: "Client identifié", ok: d.clientId !== null },
-      { label: "Montant du devis supérieur à 0", ok: d.devisMontant > 0 },
+      { label: "Client identifié", ok: d.clientId !== null, par: ["administration", "gerant"] },
+      { label: "Montant du devis supérieur à 0", ok: d.devisMontant > 0, par: ["administration", "gerant"] },
     ],
     effets: (d, _s, ctx) => ({
       prixChip7: d.devisMontant,
@@ -404,6 +437,25 @@ export const ACTIONS: ActionDef[] = [
     effetsDevis: (_d, s) => ({ statut: DEVIS.BROUILLON, motifAjustement: txt(s, "motif") }),
     commentaire: (_d, s) => `Devis à ajuster : ${txt(s, "motif")}`,
   },
+  {
+    id: "modifier_devis",
+    label: "Modifier le devis",
+    description: "Le devis validé, pas encore envoyé, repart en brouillon : il faudra le resoumettre au gérant.",
+    etape: 2,
+    de: [STATUTS.RECUE],
+    roles: ["administration", "gerant"],
+    variante: "outline",
+    visible: (d) => d.devisStatut === DEVIS.VALIDE,
+    champs: [motif],
+    effets: () => ({ devisValideLe: null, devisValidePar: null }),
+    effetsDevis: (_d, s) => ({
+      statut: DEVIS.BROUILLON,
+      dateValidationGerant: null,
+      validePar: null,
+      motifAjustement: txt(s, "motif"),
+    }),
+    commentaire: (_d, s) => `Devis validé rouvert pour modification : ${txt(s, "motif")}`,
+  },
   // ── Étape 3 — envoi du devis ──
   {
     id: "envoyer_devis",
@@ -415,8 +467,8 @@ export const ACTIONS: ActionDef[] = [
     roles: ["administration", "gerant"],
     champs: [{ cle: "canal", label: "Canal d'envoi", type: "select", requis: true, options: CANAUX }],
     conditions: (d) => [
-      { label: "Devis validé par le gérant", ok: fait(d.devisValideLe) && d.devisStatut === DEVIS.VALIDE },
-      { label: "Montant du devis supérieur à 0", ok: d.prix > 0 },
+      { label: "Devis validé par le gérant", ok: fait(d.devisValideLe) && d.devisStatut === DEVIS.VALIDE, par: ["gerant"] },
+      { label: "Montant du devis supérieur à 0", ok: d.prix > 0, par: ["gerant"] },
     ],
     effets: (_d, s, ctx) => ({ dateDevisEnvoye: ctx.maintenant, canalDevis: txt(s, "canal") }),
     effetsDevis: (_d, _s, ctx) => ({ statut: DEVIS.ENVOYE, dateReceptionClient: ctx.maintenant }),
@@ -430,23 +482,20 @@ export const ACTIONS: ActionDef[] = [
     etape: 4,
     de: [STATUTS.DEVIS_ENVOYE],
     vers: STATUTS.CONFIRMEE,
-    roles: ["administration"],
-    champs: [
-      {
-        cle: "preuve",
-        label: "Preuve de confirmation",
-        type: "textarea",
-        requis: true,
-        aide: "Capture WhatsApp, email ou bon de commande signé (déposez aussi le fichier dans la commande).",
-      },
+    // Le gérant peut aussi confirmer : lui seul (avec l'administrateur) accorde la dérogation de crédit
+    roles: ["administration", "gerant"],
+    conditions: (d) => [
+      { label: "Client identifié", ok: d.clientId !== null, par: ["administration", "gerant"], saisie: true },
     ],
+    controleCredit: "nouvelle",
+    // Pas de preuve demandée (décision du 2026-10-04) ; une preuve passée par l'API reste enregistrée
     effets: (_d, s, ctx) => ({
       dateConfirmation: ctx.maintenant,
       dateReceptionTechnique: ctx.maintenant,
-      preuveConfirmation: txt(s, "preuve"),
+      preuveConfirmation: txt(s, "preuve") || null,
     }),
     effetsDevis: (_d, _s, ctx) => ({ statut: DEVIS.ACCEPTE, dateValidationClient: ctx.maintenant }),
-    commentaire: (_d, s) => `Confirmation client : ${txt(s, "preuve")}`,
+    commentaire: (_d, s) => ["Devis accepté par le client — commande confirmée", txt(s, "preuve")].filter(Boolean).join(" : "),
   },
   {
     id: "negocier",
@@ -496,8 +545,19 @@ export const ACTIONS: ActionDef[] = [
     champs: [{ cle: "commentaire", label: "Commentaire (corrections, format, machine…)", type: "textarea" }],
     conditions: (d) => [
       estCasB(d)
-        ? { label: "Tracé converti déposé (fichier « Tracé converti »)", ok: nbFichiersType(d, "TRACE_CONVERTI") > 0 }
-        : { label: "Tracé client déposé (fichier « Tracé fourni par le client »)", ok: nbFichiersType(d, "TRACE_CLIENT") > 0 },
+        ? {
+            label: "Tracé converti déposé (fichier « Tracé converti »)",
+            ok: nbFichiersType(d, "TRACE_CONVERTI") > 0,
+            par: ["technique"],
+            saisie: true,
+          }
+        : {
+            // Le fichier du client est déposé par l'administration, qui le reçoit
+            label: "Tracé client déposé (fichier « Tracé fourni par le client »)",
+            ok: nbFichiersType(d, "TRACE_CLIENT") > 0,
+            par: ["administration"],
+            saisie: true,
+          },
     ],
     effets: (_d, _s, ctx) => ({ traceValideLe: ctx.maintenant, traceValidePar: ctx.par }),
     commentaire: (_d, s) => ["Tracé validé par le service technique", txt(s, "commentaire")].filter(Boolean).join(" — "),
@@ -511,7 +571,9 @@ export const ACTIONS: ActionDef[] = [
     roles: ["technique", "administration"],
     visible: (d) => estCasB(d) && !fait(d.traceValideClientLe),
     champs: [{ cle: "preuve", label: "Preuve de validation client", type: "textarea", requis: true }],
-    conditions: (d) => [{ label: "Tracé converti validé par le service technique", ok: fait(d.traceValideLe) }],
+    conditions: (d) => [
+      { label: "Tracé converti validé par le service technique", ok: fait(d.traceValideLe), par: ["technique"] },
+    ],
     effets: (_d, s, ctx) => ({ traceValideClientLe: ctx.maintenant, traceValideClientPreuve: txt(s, "preuve") }),
     commentaire: (_d, s) => `Tracé converti validé par le client : ${txt(s, "preuve")}`,
   },
@@ -529,14 +591,27 @@ export const ACTIONS: ActionDef[] = [
       { cle: "commentaire", label: "Commentaire", type: "textarea" },
     ],
     conditions: (d) => {
-      const conds: Condition[] = [{ label: "Tracé validé par le service technique", ok: fait(d.traceValideLe) }];
-      if (estCasB(d)) conds.push({ label: "Tracé converti validé par le client (cas B)", ok: fait(d.traceValideClientLe) });
+      const conds: Condition[] = [
+        { label: "Tracé validé par le service technique", ok: fait(d.traceValideLe), par: ["technique"] },
+      ];
+      if (estCasB(d)) {
+        conds.push({
+          label: "Tracé converti validé par le client (cas B)",
+          ok: fait(d.traceValideClientLe),
+          par: ["technique", "administration"],
+        });
+      }
       conds.push({
         label: "Fichier de production (format machine) déposé",
         ok: nbFichiersType(d, "FICHIER_MACHINE") > 0 || estImport(d),
+        par: ["technique"],
+        saisie: true,
       });
       return conds;
     },
+    // L'acompte prévu au devis ne bloque pas le lancement : il est rappelé
+    avertissements: (d) =>
+      (d.acompteRestant ?? 0) > 0.004 ? [`Acompte non encaissé : ${d.acompteRestant} DA restent à encaisser`] : [],
     effets: (_d, s, ctx) => ({
       dateProduction: ctx.maintenant,
       typeLame: txt(s, "typeLame"),
@@ -637,8 +712,8 @@ export const ACTIONS: ActionDef[] = [
       { cle: "emplacement", label: "Emplacement de stockage", type: "text", requis: true },
     ],
     conditions: (d) => [
-      { label: "Fin de production déclarée", ok: fait(d.dateFinProduction) },
-      { label: "Contrôle qualité validé", ok: fait(d.controleQualiteLe) },
+      { label: "Fin de production déclarée", ok: fait(d.dateFinProduction), par: ["atelier"] },
+      { label: "Contrôle qualité validé", ok: fait(d.controleQualiteLe), par: ["atelier"] },
     ],
     effets: (_d, s, ctx) => ({ dateRecuperation: ctx.maintenant, emplacementStockage: txt(s, "emplacement") }),
     commentaire: (_d, s) => ["Forme réceptionnée par l'administration", txt(s, "emplacement")].filter(Boolean).join(" — "),
@@ -708,8 +783,13 @@ export const ACTIONS: ActionDef[] = [
     valider: (_d, s) =>
       coche(s, "tiers") && !coche(s, "procuration") ? ["Retrait par un tiers : procuration écrite obligatoire"] : [],
     conditions: (d) => [
-      { label: "Mode de réception : retrait client", ok: d.modeReception === "RETRAIT" },
-      { label: "Bon de livraison signé déposé", ok: nbFichiersType(d, "BL_SIGNE") > 0 || estImport(d) },
+      { label: "Mode de réception : retrait client", ok: d.modeReception === "RETRAIT", par: ["administration"] },
+      {
+        label: "Bon de livraison signé déposé",
+        ok: nbFichiersType(d, "BL_SIGNE") > 0 || estImport(d),
+        par: ["administration"],
+        saisie: true,
+      },
     ],
     effets: (_d, s, ctx) => ({ dateLivraison: ctx.maintenant, recuParNom: txt(s, "recuPar"), blSigneLe: ctx.maintenant }),
     commentaire: (_d, s) =>
@@ -736,7 +816,9 @@ export const ACTIONS: ActionDef[] = [
         requis: true,
       },
     ],
-    conditions: (d) => [{ label: "Mode de réception : livraison", ok: d.modeReception === "LIVRAISON" }],
+    conditions: (d) => [
+      { label: "Mode de réception : livraison", ok: d.modeReception === "LIVRAISON", par: ["administration"] },
+    ],
     effets: (_d, s, ctx) => ({
       dateExpedition: ctx.maintenant,
       livreurNom: txt(s, "livreur"),
@@ -759,7 +841,14 @@ export const ACTIONS: ActionDef[] = [
       { cle: "blSigne", label: "Bon de livraison signé retourné par le livreur", type: "checkbox", requis: true },
       { cle: "preuve", label: "Preuve de livraison (photo, accusé du livreur…)", type: "textarea" },
     ],
-    conditions: (d) => [{ label: "Bon de livraison signé déposé", ok: nbFichiersType(d, "BL_SIGNE") > 0 || estImport(d) }],
+    conditions: (d) => [
+      {
+        label: "Bon de livraison signé déposé",
+        ok: nbFichiersType(d, "BL_SIGNE") > 0 || estImport(d),
+        par: ["administration"],
+        saisie: true,
+      },
+    ],
     tentative: "livree",
     effets: (_d, s, ctx) => ({
       dateLivraison: ctx.maintenant,
@@ -796,7 +885,7 @@ export const ACTIONS: ActionDef[] = [
     variante: "outline",
     visible: (d) => !d.factureNumero && !avenantEnCours(d),
     champs: [motif],
-    conditions: (d) => [{ label: "Devis accepté en vigueur", ok: d.devisStatut === DEVIS.ACCEPTE }],
+    conditions: (d) => [{ label: "Devis accepté en vigueur", ok: d.devisStatut === DEVIS.ACCEPTE, par: ["gerant"] }],
     avenant: "etablir",
     commentaire: (_d, s) => `Avenant établi : ${txt(s, "motif")}`,
   },
@@ -810,8 +899,8 @@ export const ACTIONS: ActionDef[] = [
     visible: (d) => avenantEnCours(d) && d.devisNbLignes > 0,
     champs: [{ cle: "communique", label: "Avenant communiqué au client", type: "checkbox", requis: true }],
     conditions: (d) => [
-      { label: "Montant de l'avenant supérieur à 0", ok: d.devisMontant > 0 },
-      { label: "Aucune facture active (annulez-la d'abord)", ok: !d.factureNumero },
+      { label: "Montant de l'avenant supérieur à 0", ok: d.devisMontant > 0, par: ["gerant"], saisie: true },
+      { label: "Aucune facture active (annulez-la d'abord)", ok: !d.factureNumero, par: ["gerant"] },
     ],
     effets: (d) => ({ prixChip7: d.devisMontant }),
     effetsDevis: (_d, _s, ctx) => ({
@@ -820,6 +909,7 @@ export const ACTIONS: ActionDef[] = [
       validePar: ctx.par,
       dateReceptionClient: ctx.maintenant,
     }),
+    controleCredit: "avenant",
     avenant: "valider",
     commentaire: (d) =>
       `Avenant validé et communiqué au client : ${d.devisAccepteMontant ?? d.prix} DA → ${d.devisMontant} DA`,
@@ -845,15 +935,19 @@ export const ACTIONS: ActionDef[] = [
   {
     id: "emettre_facture",
     label: "Émettre la facture",
-    description: "Facture établie depuis le devis accepté, après le bon de livraison (commande avec facture).",
+    description: "Facture établie depuis le devis accepté, une fois la commande soldée (reste à payer = 0).",
     etape: 11,
-    de: [STATUTS.BL_EMIS, STATUTS.EXPEDIEE, STATUTS.LIVREE],
+    de: [STATUTS.BL_EMIS, STATUTS.EXPEDIEE, STATUTS.LIVREE, STATUTS.CLOTUREE],
     roles: ["finance", "gerant"],
-    visible: (d) => d.avecFacture && !d.factureNumero,
+    visible: (d) => !d.factureNumero && soldee(d),
     conditions: (d) => [
-      { label: "Bon de livraison émis (BL actif)", ok: !!d.docActifs?.BL },
-      { label: "Montant du devis accepté = montant de la commande (sinon avenant requis)", ok: devisConforme(d) },
-      { label: "Aucun avenant en cours", ok: !avenantEnCours(d) },
+      { label: "Commande soldée (reste à payer = 0)", ok: soldee(d), par: ["finance", "administration"] },
+      {
+        label: "Montant du devis accepté = montant de la commande (sinon avenant requis)",
+        ok: devisConforme(d),
+        par: ["gerant"],
+      },
+      { label: "Aucun avenant en cours", ok: !avenantEnCours(d), par: ["gerant"] },
     ],
     facture: "emettre",
     commentaire: (d) => `Facture émise : ${d.prix} DA TTC`,
@@ -874,7 +968,7 @@ export const ACTIONS: ActionDef[] = [
   {
     id: "cloturer",
     label: "Clôturer la commande",
-    description: "BL signé + tracé archivé + solde encaissé (+ facture émise et rapprochement sans écart).",
+    description: "BL signé + tracé archivé + solde encaissé (rapprochement sans écart).",
     etape: 11,
     de: [STATUTS.LIVREE],
     vers: STATUTS.CLOTUREE,
@@ -902,7 +996,7 @@ export const ACTIONS: ActionDef[] = [
     variante: "destructive",
     champs: [motif],
     // Une facture active ne reste pas sur une commande annulée
-    conditions: (d) => (d.factureNumero ? [{ label: "Facture annulée au préalable", ok: false }] : []),
+    conditions: (d) => (d.factureNumero ? [{ label: "Facture annulée au préalable", ok: false, par: ["gerant"] }] : []),
     effets: (_d, s, ctx) => ({ dateAnnulation: ctx.maintenant, motifAnnulation: txt(s, "motif") }),
     // Un devis pas encore accepté par le client ne doit plus apparaître comme à envoyer ou en attente
     effetsDevis: (d, _s, ctx) =>
@@ -929,6 +1023,28 @@ export const ACTIONS: ActionDef[] = [
     ],
     commentaire: (d, s) => `Statut forcé (${d.statut} → ${txt(s, "statut")}) : ${txt(s, "motif")}`,
   },
+  // Pipeline : déplacement libre d'une carte entre les colonnes des commandes (décision du 2026-10-04) —
+  // aucune condition, aucun motif, tous les rôles ; tracé dans l'historique. Pas proposé dans la fiche.
+  {
+    id: "deplacer",
+    label: "Déplacer dans le pipeline",
+    description: "Changement de statut libre depuis le pipeline, tracé dans l'historique.",
+    etape: 0,
+    de: STATUTS_PIPELINE,
+    roles: [...ROLES],
+    // Un devis refusé (annulé avant acceptation) n'est pas dans le pipeline
+    visible: (d) => !auStadeDevis(d),
+    champs: [
+      {
+        cle: "statut",
+        label: "Nouveau statut",
+        type: "select",
+        requis: true,
+        options: STATUTS_PIPELINE.map((s) => ({ value: s, label: s })),
+      },
+    ],
+    commentaire: (d, s) => `Déplacé dans le pipeline : ${d.statut} → ${txt(s, "statut")}`,
+  },
 ];
 
 export function getAction(id: string): ActionDef | undefined {
@@ -940,6 +1056,10 @@ export function statutCible(action: ActionDef, s: Saisie): Statut | undefined {
   if (action.id === "forcer") {
     const v = txt(s, "statut");
     return (STATUTS_COMMANDE as string[]).includes(v) ? (v as Statut) : undefined;
+  }
+  if (action.id === "deplacer") {
+    const v = txt(s, "statut");
+    return (STATUTS_PIPELINE as string[]).includes(v) ? (v as Statut) : undefined;
   }
   return action.vers;
 }
@@ -975,7 +1095,7 @@ export function verifier(action: ActionDef, d: Dossier, s: Saisie): { ok: boolea
           : !String(v ?? "").trim() || (c.options ? !c.options.some((o) => o.value === String(v)) : false);
     if (manquant) erreurs.push(c.type === "checkbox" ? `À confirmer : ${c.label}` : `Champ obligatoire : ${c.label}`);
   }
-  if (action.id === "forcer" && !statutCible(action, s)) erreurs.push("Statut inconnu");
+  if ((action.id === "forcer" || action.id === "deplacer") && !statutCible(action, s)) erreurs.push("Statut inconnu");
   erreurs.push(...(action.valider?.(d, s) ?? []));
   for (const c of action.conditions?.(d) ?? []) {
     if (!c.ok) erreurs.push(`Condition non remplie : ${c.label}`);

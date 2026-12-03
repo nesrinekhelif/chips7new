@@ -587,7 +587,7 @@ export async function affecterCredit(
 
 // ── Crédit disponible d'un client ──
 
-async function creditDisponible(
+export async function creditDisponible(
   clientId: number
 ): Promise<{ id: number; dispo: number }[]> {
   const lignes = await db.$queryRaw<

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { lireCorps, route } from "@/lib/api";
+import { ErreurApi, lireCorps, route } from "@/lib/api";
+import { peutDeroger } from "@/lib/credit";
 import { clientUpdateSchema } from "@/lib/validations/client";
 
 export const GET = route<{ id: string }>(async ({ id }) => {
@@ -23,7 +24,7 @@ export const GET = route<{ id: string }>(async ({ id }) => {
   return NextResponse.json(client);
 });
 
-export const PUT = route<{ id: string }>(async ({ req, id }) => {
+export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
   const existing = await db.client.findUnique({ where: { id } });
   if (!existing) return NextResponse.json({ error: "Client introuvable" }, { status: 404 });
 
@@ -41,6 +42,16 @@ export const PUT = route<{ id: string }>(async ({ req, id }) => {
   const data = Object.fromEntries(
     Object.entries(parsed).filter(([key, value]) => sent.has(key) && value !== undefined)
   );
+
+  // Plafond de créance et délai de paiement : réservés au gérant ou à l'administrateur (valeur inchangée tolérée :
+  // le formulaire renvoie tous les champs)
+  const nombreOuNull = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  const creditModifie =
+    ("plafondCreance" in data && nombreOuNull(data.plafondCreance) !== nombreOuNull(existing.plafondCreance)) ||
+    ("delaiPaiementJours" in data && nombreOuNull(data.delaiPaiementJours) !== nombreOuNull(existing.delaiPaiementJours));
+  if (creditModifie && !peutDeroger(droits.roles, droits.estAdmin)) {
+    throw new ErreurApi(403, "Plafond de créance et délai de paiement : réservés au gérant ou à l'administrateur");
+  }
 
   const updated = await db.client.update({ where: { id }, data });
 

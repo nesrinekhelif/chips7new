@@ -3,7 +3,10 @@ import { db } from "@/lib/db";
 import { lireCorps, route } from "@/lib/api";
 import { commandeUpdateSchema } from "@/lib/validations/commande";
 import { Prisma } from "@prisma/client";
-import { recalculerCommandes } from "@/lib/finances";
+import { FinanceError, changerClient, recalculerCommandes } from "@/lib/finances";
+import { evaluerCredit, peutDeroger } from "@/lib/credit";
+import { positionCredit } from "@/lib/credit-serveur";
+import { STATUTS_DUS } from "@/lib/workflow";
 import { deleteFile, isConfigured } from "@/lib/storage";
 import { toPlain } from "@/lib/serialize";
 import { DEVIS } from "@/lib/devis";
@@ -83,11 +86,42 @@ export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
     }
   }
 
+  // Changement de client : les versements affectés suivent la commande ou le changement est refusé
+  // (lib/finances), et le nouveau client ne doit pas dépasser son crédit (une commande due lui ajoute sa dette)
+  if (data.clientId !== undefined && data.clientId !== existing.clientId) {
+    if (!(await db.client.findUnique({ where: { id: data.clientId }, select: { id: true } }))) {
+      return NextResponse.json({ error: "Client introuvable" }, { status: 400 });
+    }
+    if ((STATUTS_DUS as string[]).includes(existing.statut) && !peutDeroger(droits.roles, droits.estAdmin)) {
+      const accepte = await db.devis.findFirst({
+        where: { commandeId: id, statut: DEVIS.ACCEPTE },
+        orderBy: { version: "desc" },
+        select: { montantHt: true, montant: true },
+      });
+      const reste = Math.max(0, Number(existing.prixChip7) - Number(existing.verse));
+      const ratio = accepte && Number(accepte.montant) > 0 && Number(accepte.montantHt) > 0
+        ? Number(accepte.montantHt) / Number(accepte.montant)
+        : 1;
+      const controle = evaluerCredit(await positionCredit(data.clientId), reste * ratio, "cette commande");
+      if (controle.bloque) {
+        return NextResponse.json(
+          { error: `Crédit du nouveau client : ${controle.raisons.join(" · ")} — changement réservé au gérant ou à l'administrateur` },
+          { status: 409 }
+        );
+      }
+    }
+    try {
+      await changerClient(id, data.clientId);
+    } catch (e) {
+      if (e instanceof FinanceError) return NextResponse.json({ error: e.message }, { status: 409 });
+      throw e;
+    }
+  }
+
   // Le versé n'est pas modifiable ici : il découle des versements (lib/finances)
   await db.commande.update({
     where: { id },
     data: {
-      clientId: data.clientId,
       nomFichier: data.nomFichier,
       dateCommande: data.dateCommande,
       canalReception: data.canalReception,
@@ -97,8 +131,11 @@ export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {
       fichierRecu: data.fichierRecu,
       typeCarton: data.typeCarton,
       typeMachine: data.typeMachine,
+      effetMiroir: data.effetMiroir,
+      largeurContourMm: data.largeurContourMm,
       longueurMm: data.longueurMm,
       largeurMm: data.largeurMm,
+      surfaceM2: data.surfaceM2,
       prixChip7: data.prixChip7 !== undefined ? new Prisma.Decimal(data.prixChip7) : undefined,
       observation: data.observation,
       delaiEnlevementJ: data.delaiEnlevementJ,

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { lireCorps, route } from "@/lib/api";
+import { ErreurApi, lireCorps, route } from "@/lib/api";
 import { articleUpdateSchema } from "@/lib/validations/article";
+import { enregistrerComposition, recalculerComposesDe } from "@/lib/articles-composes-serveur";
 import { Prisma } from "@prisma/client";
 
 export const GET = route<{ id: string }>(async ({ id }) => {
@@ -12,6 +13,7 @@ export const GET = route<{ id: string }>(async ({ id }) => {
         orderBy: { dateMouvement: "desc" },
         take: 50,
       },
+      composants: { include: { composant: { select: { designation: true, prixUnitaire: true } } } },
     },
   });
 
@@ -31,16 +33,40 @@ export const PUT = route<{ id: string }>(async ({ req, id, session }) => {
   // Champs absents : inchangés (lib/validations/article)
   const data = await lireCorps(req, articleUpdateSchema);
 
-  const updated = await db.article.update({
-    where: { id },
-    data: {
-      designation: data.designation,
-      typeCalcul: data.typeCalcul,
-      prixUnitaire: data.prixUnitaire !== undefined ? new Prisma.Decimal(data.prixUnitaire) : undefined,
-      actif: data.actif,
-      suiviStock: data.suiviStock,
-      seuilAlerte: data.seuilAlerte,
-    },
+  const compose = data.compose ?? existing.compose;
+  const updated = await db.$transaction(async (tx) => {
+    const updated = await tx.article.update({
+      where: { id },
+      data: {
+        designation: data.designation,
+        typeCalcul: data.typeCalcul,
+        // Article composé : le prix vient des composants, le prix saisi est ignoré
+        prixUnitaire:
+          !compose && data.prixUnitaire !== undefined ? new Prisma.Decimal(data.prixUnitaire) : undefined,
+        actif: data.actif,
+        suiviStock: data.suiviStock,
+        seuilAlerte: data.seuilAlerte,
+      },
+    });
+
+    if (compose) {
+      // Composition envoyée, ou composition actuelle (prix recalculé)
+      const composants =
+        data.composants ??
+        (await tx.articleComposant.findMany({ where: { articleId: id }, select: { composantId: true, quantite: true } }));
+      const erreurs = await enregistrerComposition(tx, id, composants);
+      if (erreurs.length > 0) throw new ErreurApi(400, erreurs.join(" ; "));
+    } else if (existing.compose) {
+      // Redevient un article simple : il garde son dernier prix calculé
+      await tx.articleComposant.deleteMany({ where: { articleId: id } });
+      await tx.article.update({ where: { id }, data: { compose: false } });
+    }
+
+    // Prix d'un composant modifié : les articles composés qui l'utilisent suivent
+    if (!compose && data.prixUnitaire !== undefined && data.prixUnitaire !== Number(existing.prixUnitaire)) {
+      await recalculerComposesDe(tx, id);
+    }
+    return updated;
   });
 
   // Handle stock adjustment

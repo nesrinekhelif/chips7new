@@ -17,7 +17,7 @@ export async function GET() {
     encours(),
     db.commande.groupBy({ by: ["statut"], _count: true }),
     db.$queryRaw`
-      SELECT cl.nom, COUNT(c.id) as "nbCommandes", COALESCE(SUM(c.prix_chip7), 0) as total
+      SELECT cl.nom, COUNT(c.id)::int as "nbCommandes", COALESCE(SUM(c.prix_chip7), 0) as total
       FROM commandes c JOIN clients cl ON c.client_id = cl.id
       WHERE c.statut = ANY(${STATUTS_DUS}::text[])
       GROUP BY cl.id ORDER BY total DESC LIMIT 5

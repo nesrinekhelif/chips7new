@@ -8,11 +8,13 @@ import { getServerSession } from "next-auth";
 import { expect, vi } from "vitest";
 import { db } from "@/lib/db";
 import type { TypeFichier } from "@/lib/fichiers";
-import { formaterCode } from "@/lib/numerotation";
+import { formaterCode, formaterNumero } from "@/lib/numerotation";
 import type { Role } from "@/lib/workflow";
 import { BASE_RECETTE } from "./base";
 
 import * as routeClients from "@/app/api/clients/route";
+import * as routeClient from "@/app/api/clients/[id]/route";
+import * as routeCredit from "@/app/api/clients/[id]/credit/route";
 import * as routeFinancesClient from "@/app/api/clients/[id]/finances/route";
 import * as routeVersements from "@/app/api/clients/[id]/versements/route";
 import * as routeCommandes from "@/app/api/commandes/route";
@@ -108,8 +110,10 @@ export function refus(rep: Reponse, status: number, extrait?: string | RegExp): 
 
 // ─────────────────────────── Base ───────────────────────────
 
-/** Code attendu du n-ième numéro de l'année en cours : `00001/26`. */
+/** Numéro attendu du n-ième FAC / REC / BL de l'année en cours : `00001/26`. */
 export const code = (n: number) => formaterCode(n, new Date().getFullYear());
+/** Code attendu de la n-ième commande de l'année en cours : `C1/2026`. */
+export const codeCommande = (n: number) => formaterNumero("CMD", new Date().getFullYear(), n);
 
 export const aujourdhui = () => new Date().toISOString().slice(0, 10);
 
@@ -159,12 +163,26 @@ export async function deposerFichier(commandeId: number, type: TypeFichier, nom?
 
 // ─────────────────────────── Clients et commandes ───────────────────────────
 
-export async function creerClient(nom: string, extra: Record<string, unknown> = {}): Promise<number> {
-  const rep = await appeler(routeClients.POST, "administration", {
+export const posterClient = (acteur: Acteur, nom: string, extra: Record<string, unknown> = {}) =>
+  appeler(routeClients.POST, acteur, {
     corps: { nom, telephone: "0550 00 00 00", adresse: "12 rue des Cartonniers, Blida", ...extra },
   });
-  return ok(rep, 201).id as number;
+
+/** Plafond de créance et délai de paiement (`extra`) : réservés au gérant, d'où l'acteur en option. */
+export async function creerClient(
+  nom: string,
+  extra: Record<string, unknown> = {},
+  acteur: Acteur = "administration"
+): Promise<number> {
+  return ok(await posterClient(acteur, nom, extra), 201).id as number;
 }
+
+export const modifierClient = (clientId: number, acteur: Acteur, corps: Record<string, unknown>) =>
+  appeler(routeClient.PUT, acteur, { methode: "PUT", params: { id: clientId }, corps });
+
+/** GET /api/clients/[id]/credit : encours HT, plafond, ancienneté, délai. */
+export const creditClient = async (clientId: number, acteur: Acteur = "administration") =>
+  ok(await appeler(routeCredit.GET, acteur, { params: { id: clientId } }));
 
 /** Saisie complète du formulaire « Nouvelle commande » (cas A, avec facture, sans versement). */
 export function saisieCommande(clientId: number, extra: Record<string, unknown> = {}) {
@@ -211,6 +229,8 @@ interface ActionProposee {
   id: string;
   autorise: boolean;
   conditions: { label: string; ok: boolean }[];
+  /** Contrôle de crédit client (confirmer, valider_avenant). */
+  credit?: { bloque: boolean; raisons: string[]; peutDeroger: boolean; encoursHt: number; ajoutHt: number } | null;
 }
 
 /** GET /api/commandes/[id]/actions : statut, étape courante et actions proposées. */
@@ -226,6 +246,7 @@ export async function etat(commandeId: number, acteur: Acteur = "gerant") {
     manquantes: (id: string) =>
       (actions.find((a) => a.id === id)?.conditions ?? []).filter((c) => !c.ok).map((c) => c.label),
     conditions: (id: string) => (actions.find((a) => a.id === id)?.conditions ?? []).map((c) => c.label),
+    credit: (id: string) => actions.find((a) => a.id === id)?.credit ?? null,
   };
 }
 

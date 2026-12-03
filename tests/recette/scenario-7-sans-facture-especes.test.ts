@@ -6,6 +6,7 @@ import {
   agir,
   avancer,
   code,
+  codeCommande,
   creerClient,
   creerCommande,
   deposerFichier,
@@ -33,7 +34,7 @@ const RAPPROCHEMENT = "Rapprochement devis / facture / encaissé sans écart";
 describe("Scénario 7 — sans facture, paiement en espèces", () => {
   let clientId: number;
   let id: number;
-  const CODE = code(1);
+  const CODE = codeCommande(1);
   const MONTANT = 50000;
 
   beforeAll(async () => {
@@ -46,7 +47,7 @@ describe("Scénario 7 — sans facture, paiement en espèces", () => {
     ok(await agir(id, "administration", "accuser_reception", { canal: "WhatsApp" }));
     const saisi = ok(await saisirDevis(id, "administration", { lignes: LIGNES_TYPE, delaiProductionJ: 4 }));
     expect(saisi.courant).toMatchObject({
-      numeroDevis: `DEV ${CODE}`,
+      numeroDevis: `D${CODE.slice(1)}`,
       montantHt: MONTANT,
       tauxTva: 0,
       montantTva: 0,
