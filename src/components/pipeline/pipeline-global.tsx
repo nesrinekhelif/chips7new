@@ -10,7 +10,8 @@ import { cheminImpression } from "@/components/impression/lien-impression";
 import { useToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { GripVertical, FileText, Loader2, Upload } from "lucide-react";
+import { useSession } from "next-auth/react";
+import { AlertTriangle, GripVertical, FileText, Loader2, Upload } from "lucide-react";
 
 interface Commande {
   id: number;
@@ -54,7 +55,21 @@ export function PipelineGlobal() {
   const [traceCmd, setTraceCmd] = useState<Commande | null>(null);
   const [traceFichier, setTraceFichier] = useState<File | null>(null);
   const [traceEnCours, setTraceEnCours] = useState(false);
+  // Déplacement en attente de confirmation (changement de statut)
+  const [aConfirmer, setAConfirmer] = useState<{ cmd: Commande; cible: Survol } | null>(null);
+  const [deplacementEnCours, setDeplacementEnCours] = useState(false);
   const { toast } = useToast();
+  // Déplacement libre réservé à l'administrateur (l'API le refuse aux autres) : lecture seule sinon
+  const { data: session } = useSession();
+  const peutDeplacer = session?.user?.role === "admin";
+
+  async function confirmerDeplacement() {
+    if (!aConfirmer) return;
+    setDeplacementEnCours(true);
+    await deplacer(aConfirmer.cmd, aConfirmer.cible);
+    setDeplacementEnCours(false);
+    setAConfirmer(null);
+  }
 
   function fermerTrace() {
     setTraceCmd(null);
@@ -154,15 +169,21 @@ export function PipelineGlobal() {
     toast({ title: `Bon de livraison ${data.numero} créé`, variant: "success" });
   }
 
-  // Déposer une carte : changement de statut libre (action « deplacer », sans condition, tracé dans
-  // l'historique) si la colonne change, puis enregistrement de l'ordre de la colonne cible
-  async function handleDrop() {
+  // Déposer une carte : un changement de colonne attend la confirmation ; un simple reclassement
+  // dans la même colonne s'applique aussitôt
+  function handleDrop() {
     const cmd = dragged;
     const cible = survol;
     setDragged(null);
     setSurvol(null);
     if (!cmd || !cible) return;
+    if (cmd.statut === cible.statut) void deplacer(cmd, cible);
+    else setAConfirmer({ cmd, cible });
+  }
 
+  // Changement de statut libre (action « deplacer », sans condition, tracé dans l'historique)
+  // si la colonne change, puis enregistrement de l'ordre de la colonne cible
+  async function deplacer(cmd: Commande, cible: Survol) {
     const ordre = colonneSans(cible.statut, cmd);
     ordre.splice(cible.index, 0, cmd);
     const position = new Map(ordre.map((c, i) => [c.id, i]));
@@ -204,12 +225,21 @@ export function PipelineGlobal() {
 
   return (
     <div className="space-y-6">
-      <div>
+      {peutDeplacer ? (
+        <div role="note" className="flex gap-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden />
+          <p>
+            Ici, une commande change de statut <strong>sans les contrôles de la procédure</strong>. Glissez-la vers
+            une autre colonne, ou choisissez « Déplacer vers… » sur sa carte : chaque changement est confirmé, puis
+            noté dans l&apos;historique. Glissez-la plus haut ou plus bas dans sa colonne pour changer sa position.
+          </p>
+        </div>
+      ) : (
         <p className="text-sm text-muted-foreground">
-          Glissez une commande vers n'importe quelle colonne : le statut change aussitôt (noté dans l'historique).
-          Glissez-la plus haut ou plus bas dans sa colonne pour changer sa position.
+          Vue en lecture seule : seul l&apos;administrateur peut déplacer une commande ici. Pour la faire avancer,
+          passez par l&apos;onglet de votre métier ou par la fiche de la commande.
         </p>
-      </div>
+      )}
 
       <div className="flex gap-4 overflow-x-auto pb-4">
         {STATUTS_PIPELINE.map((statut) => {
@@ -252,7 +282,7 @@ export function PipelineGlobal() {
                       <div key={cmd.id} className="space-y-2">
                       {cibleIci !== null && rang.get(cmd.id) === cibleIci && indicateur}
                       <div
-                        draggable
+                        draggable={peutDeplacer}
                         onDragStart={() => setDragged(cmd)}
                         onDragEnd={() => {
                           setDragged(null);
@@ -260,7 +290,8 @@ export function PipelineGlobal() {
                         }}
                         onDragOver={(e) => survolCarte(e, statut, cmd)}
                         className={cn(
-                          "cursor-grab rounded-md border border-border bg-card p-3 transition-all hover:border-primary hover:shadow-level-1-hover active:cursor-grabbing",
+                          "rounded-md border border-border bg-card p-3 transition-all",
+                          peutDeplacer && "cursor-grab hover:border-primary hover:shadow-level-1-hover active:cursor-grabbing",
                           dragged?.id === cmd.id && "opacity-40"
                         )}
                       >
@@ -280,8 +311,28 @@ export function PipelineGlobal() {
                             <p className="mt-0.5 truncate text-sm">{cmd.nom_fichier}</p>
                             <p className="text-xs text-muted-foreground">{cmd.client_nom || "—"}</p>
                           </div>
-                          <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground/50" />
+                          {peutDeplacer && <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground/50" aria-hidden />}
                         </div>
+                        {peutDeplacer && (
+                          // Alternative au glisser, au clavier : même confirmation, carte placée en tête de colonne
+                          <select
+                            name={`deplacer-${cmd.id}`}
+                            value=""
+                            onChange={(e) => {
+                              const vers = e.target.value as Statut;
+                              if (vers) setAConfirmer({ cmd, cible: { statut: vers, index: 0 } });
+                            }}
+                            aria-label={`Déplacer ${cmd.numero_commande} vers…`}
+                            className="mt-2 h-8 w-full rounded-md border border-input bg-white px-2 text-xs text-muted-foreground"
+                          >
+                            <option value="">Déplacer vers…</option>
+                            {STATUTS_PIPELINE.filter((s) => s !== statut).map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         {bons.get(cmd.id) && (
                           <a
                             href={cheminImpression.bonLivraison(bons.get(cmd.id)!.id)}
@@ -301,7 +352,7 @@ export function PipelineGlobal() {
                     {cibleIci !== null && cibleIci === rang.size && items.length > 0 && indicateur}
                     {items.length === 0 && (
                       <div className="rounded-md border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
-                        Déposer ici
+                        {peutDeplacer ? "Aucune commande : déposez-en une ici" : "Aucune commande à ce statut"}
                       </div>
                     )}
                   </div>
@@ -311,6 +362,28 @@ export function PipelineGlobal() {
           );
         })}
       </div>
+
+      <Dialog open={aConfirmer !== null} onOpenChange={(o) => !o && !deplacementEnCours && setAConfirmer(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Déplacer {aConfirmer?.cmd.numero_commande} ?</DialogTitle>
+            <DialogDescription>
+              {aConfirmer?.cmd.statut} → {aConfirmer?.cible.statut}. Ce changement contourne les contrôles de la
+              procédure ; il sera noté dans l&apos;historique de la commande.
+              {aConfirmer?.cible.statut === STATUTS.BL_EMIS && " Un bon de livraison sera émis pour cette commande."}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAConfirmer(null)} disabled={deplacementEnCours}>
+              Annuler
+            </Button>
+            <Button onClick={() => void confirmerDeplacement()} disabled={deplacementEnCours}>
+              {deplacementEnCours && <Loader2 className="h-4 w-4 animate-spin" />}
+              Déplacer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={traceCmd !== null} onOpenChange={(o) => !o && !traceEnCours && fermerTrace()}>
         <DialogContent className="max-w-md">

@@ -3,7 +3,7 @@
 import { CalendarClock, CheckCircle2, FileText, Handshake, Truck, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cheminImpression } from "@/components/impression/lien-impression";
-import { Pastille, SuiviBoard, type ConfigSuivi } from "@/components/pipeline/suivi-board";
+import { Pastille, SuiviBoard, accord, type ConfigSuivi } from "@/components/pipeline/suivi-board";
 import { COLONNES, JOURS_LIVREES, actionDuDeplacement, type Colonne } from "@/lib/logistique";
 import { formatDate } from "@/lib/utils";
 
@@ -52,7 +52,7 @@ const CONFIG: ConfigSuivi<Envoi> = {
   deplacement: (f, vers) => actionDuDeplacement(f.colonne, vers as Colonne, f.mode),
   messageDeplacement: "Ce passage ne correspond à aucune étape de la procédure pour ce mode de réception.",
   resume: (nb) =>
-    `${nb("prete")} BL à émettre, ${nb("bl")} à remettre, ${nb("expediee")} chez le livreur, ${nb("livree")} livrées en ${JOURS_LIVREES} jours`,
+    `${nb("prete")} BL à émettre, ${nb("bl")} à remettre, ${nb("expediee")} chez le livreur, ${accord(nb("livree"), "livrée")} en ${JOURS_LIVREES} jours`,
   recherche: (f) => [f.numero, f.client, f.bl?.numero ?? null, f.livreur, f.adresse],
   placeholder: "Rechercher par n° commande, client, BL, livreur, adresse…",
   colonnesTable: [

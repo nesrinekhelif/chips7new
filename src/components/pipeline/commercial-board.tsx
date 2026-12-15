@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, FileEdit, Handshake, MailCheck, MessageSquare, Send, Undo2, XCircle } from "lucide-react";
-import { Pastille, SuiviBoard, type ConfigSuivi } from "@/components/pipeline/suivi-board";
+import { Pastille, SuiviBoard, accord, type ConfigSuivi } from "@/components/pipeline/suivi-board";
 import { COLONNES, JOURS_CONFIRMEES, actionDuDeplacement, type Colonne } from "@/lib/commercial";
 import { DEVIS } from "@/lib/devis";
 import { formatDA, formatDate } from "@/lib/utils";
@@ -51,7 +51,7 @@ const CONFIG: ConfigSuivi<Demande> = {
   deplacement: (f, vers) => actionDuDeplacement(f.colonne, vers as Colonne),
   messageDeplacement: "Ce passage ne correspond à aucune étape de la procédure.",
   resume: (nb) =>
-    `${nb("chiffrer")} à chiffrer, ${nb("validation")} chez le gérant, ${nb("envoi")} à envoyer, ${nb("envoye")} en attente du client, ${nb("confirmee")} confirmées en ${JOURS_CONFIRMEES} jours`,
+    `${nb("chiffrer")} à chiffrer, ${nb("validation")} chez le gérant, ${nb("envoi")} à envoyer, ${nb("envoye")} en attente du client, ${accord(nb("confirmee"), "confirmée")} en ${JOURS_CONFIRMEES} jours`,
   recherche: (f) => [f.numero, f.client],
   placeholder: "Rechercher par n° commande ou client…",
   colonnesTable: [

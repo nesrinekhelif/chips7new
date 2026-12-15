@@ -21,7 +21,7 @@ const PHASE_COULEUR: Record<Phase, string> = {
 };
 
 const PHASES = Array.from(new Set(ETAPES.map((e) => e.phase)));
-const roles = (liste: readonly Role[]) => liste.map((r) => ROLE_LABELS[r]).join(", ");
+const roles = (liste: readonly Role[]) => liste.map((r) => ROLE_LABELS[r]).join(", ") || "Administrateur seul";
 
 /** Statuts de départ d'une action (tous : « tout statut »). */
 function depuis(a: ActionDef): string {
