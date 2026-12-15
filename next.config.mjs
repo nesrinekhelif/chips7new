@@ -22,7 +22,9 @@ const csp = [
   "font-src 'self' data:",
   `connect-src 'self' ${stockage}${production ? "" : " ws: wss:"}`,
   `frame-src 'self' blob: ${stockage}`,
-  "object-src 'none'",
+  // Le lecteur PDF de Chrome est un plugin soumis à object-src : 'none' l'affiche « Ce contenu est bloqué »
+  // dans l'aperçu (iframe blob:, qui hérite de cette CSP) et sur les PDF servis par l'API
+  "object-src 'self' blob:",
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'self'",
