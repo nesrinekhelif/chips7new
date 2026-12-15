@@ -6,8 +6,11 @@ import {
   canAccess,
   compacter,
   cumuler,
+  autorise,
+  masquerMontants,
   nettoyerDroits,
   profilsDe,
+  voitMontants,
 } from "./rbac";
 
 const defauts = (roles: string[]) => ({ estAdmin: false, roles, droits: null });
@@ -90,5 +93,72 @@ describe("rbac", () => {
 
   it("une page non rattachée (accès refusé) reste lisible", () => {
     expect(canAccess(defauts([]), "/app/acces-refuse")).toBe(true);
+  });
+});
+
+describe("montants", () => {
+  const u = (roles: string[]) => ({ estAdmin: false, roles });
+
+  it("l'atelier ne voit aucun montant ; technique, finance, administration et admin les voient", () => {
+    expect(voitMontants(u(["atelier"]))).toBe(false);
+    expect(voitMontants(u(["technique"]))).toBe(true);
+    expect(voitMontants(u(["finance"]))).toBe(true);
+    expect(voitMontants(u(["administration"]))).toBe(true);
+    expect(voitMontants({ estAdmin: true, roles: [] })).toBe(true);
+  });
+
+  it("les droits personnalisés priment sur le rôle", () => {
+    expect(voitMontants({ estAdmin: false, roles: ["atelier"], droits: { paiements: "r" } })).toBe(true);
+    expect(voitMontants({ estAdmin: false, roles: ["finance"], droits: { commandes: "r" } })).toBe(false);
+  });
+
+  it("retire les colonnes d'argent d'une commande, et seulement elles", () => {
+    const ligne = { id: 1, numero_commande: "C1", prix_chip7: 10, prix_public: 12, verse: 5, reste_a_payer: 5, statut_financier: "X" };
+    expect(masquerMontants(ligne, false)).toEqual({ id: 1, numero_commande: "C1" });
+    expect(masquerMontants(ligne, true)).toBe(ligne);
+  });
+
+  it("l'atelier n'a plus de lecture libre sur les devis", () => {
+    for (const p of ["/api/devis", "/api/devis/3", "/api/commandes/3/devis"]) {
+      expect(canAccess(u(["atelier"]), p, "GET")).toBe(false);
+      expect(canAccess(u(["technique"]), p, "GET")).toBe(true);
+    }
+  });
+});
+
+describe("pipeline", () => {
+  const u = (roles: string[]) => ({ estAdmin: false, roles });
+
+  it("vue globale : gérant, administration et finance ; pas le technique ni l'atelier", () => {
+    for (const r of ["gerant", "administration", "finance"]) expect(autorise(u([r]), "pipeline")).toBe(true);
+    for (const r of ["technique", "atelier"]) expect(autorise(u([r]), "pipeline")).toBe(false);
+  });
+
+  it("onglet technique et atelier : technique, atelier et gérant", () => {
+    for (const r of ["gerant", "technique", "atelier"]) expect(autorise(u([r]), "atelier")).toBe(true);
+    expect(autorise(u(["administration"]), "atelier")).toBe(false);
+  });
+
+  it("onglet logistique : administration et gérant ; son API suit le même droit", () => {
+    for (const r of ["gerant", "administration"]) expect(autorise(u([r]), "logistique")).toBe(true);
+    for (const r of ["technique", "atelier", "finance"]) expect(autorise(u([r]), "logistique")).toBe(false);
+    expect(canAccess(u(["atelier"]), "/api/logistique", "GET")).toBe(false);
+    expect(canAccess(u(["administration"]), "/api/logistique", "GET")).toBe(true);
+  });
+
+  it("onglets commercial (administration) et finance (finance), chacun avec son API", () => {
+    expect(autorise(u(["administration"]), "commercial")).toBe(true);
+    expect(autorise(u(["finance"]), "commercial")).toBe(false);
+    expect(autorise(u(["finance"]), "encaissement")).toBe(true);
+    expect(autorise(u(["administration"]), "encaissement")).toBe(false);
+    for (const r of ["technique", "atelier"]) {
+      expect(canAccess(u([r]), "/api/pipeline/commercial", "GET")).toBe(false);
+      expect(canAccess(u([r]), "/api/pipeline/finance", "GET")).toBe(false);
+    }
+    expect(autorise(u(["gerant"]), "commercial") && autorise(u(["gerant"]), "encaissement")).toBe(true);
+  });
+
+  it("l'atelier garde l'accès à la page du pipeline", () => {
+    expect(canAccess(u(["atelier"]), "/app/kanban")).toBe(true);
   });
 });

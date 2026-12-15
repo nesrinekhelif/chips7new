@@ -11,6 +11,7 @@ import { CAS_B, STATUTS } from "@/lib/workflow";
 import { prochainNumero } from "@/lib/numerotation";
 import { statutFinancier } from "@/lib/finance-statut";
 import { champsManquants, messageManquants } from "@/lib/commande-obligatoires";
+import { masquerMontants, voitMontants } from "@/lib/rbac";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -26,11 +27,12 @@ export async function GET() {
     ORDER BY c.date_commande DESC, c.id DESC
   `;
 
-  // statut_financier : calculé (lib/finance-statut)
+  const voit = voitMontants({ ...droits(session), droits: session.user.droits });
+  // statut_financier : calculé (lib/finance-statut) ; montants retirés pour qui ne doit pas les voir
   return NextResponse.json(
     commandes.map((row) => {
       const c = toPlain(row);
-      return {
+      return masquerMontants({
         ...c,
         statut_financier: statutFinancier({
           statut: String(c.statut),
@@ -40,7 +42,7 @@ export async function GET() {
           avecFacture: Boolean(c.avec_facture),
           factureActive: Boolean(c.facture_active),
         }),
-      };
+      }, voit);
     })
   );
 }

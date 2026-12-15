@@ -4,12 +4,13 @@ import { db } from "@/lib/db";
 import { chargerDossiers } from "@/lib/dossier";
 import { DELAIS_DEFAUT, fileDeTravail, nombrePretes } from "@/lib/file-travail";
 import { getParametres } from "@/lib/parametres";
+import { voitMontants } from "@/lib/rbac";
 
 // « Ma file » : ce que l'utilisateur connecté peut faire, commande par commande (lib/file-travail).
 // GET /api/file → { elements, total, pretes } ; ?compte=1 → { total } (commandes à traiter, badge du menu) ;
 // ?commande=<id> limite à une commande (retour à la file après une action de la fiche).
 
-export const GET = route(async ({ req, droits }) => {
+export const GET = route(async ({ req, session, droits }) => {
   const params = req.nextUrl.searchParams;
   const commandeId = Number(params.get("commande"));
   const charges = await chargerDossiers(Number.isInteger(commandeId) && commandeId > 0 ? { id: commandeId } : {});
@@ -63,6 +64,12 @@ export const GET = route(async ({ req, droits }) => {
     }
   );
   const pretes = nombrePretes(elements);
+  if (!voitMontants({ ...droits, droits: session.user.droits })) {
+    for (const e of elements) {
+      if (e.devis) delete e.devis.montant;
+      for (const a of e.actions) delete a.montant;
+    }
+  }
 
   if (params.get("compte") === "1") return NextResponse.json({ total: pretes });
   return NextResponse.json({ elements, total: elements.length, pretes });

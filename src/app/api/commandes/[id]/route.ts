@@ -10,8 +10,9 @@ import { STATUTS_DUS } from "@/lib/workflow";
 import { deleteFile, isConfigured } from "@/lib/storage";
 import { toPlain } from "@/lib/serialize";
 import { DEVIS } from "@/lib/devis";
+import { masquerMontants, voitMontants } from "@/lib/rbac";
 
-export const GET = route<{ id: string }>(async ({ id }) => {
+export const GET = route<{ id: string }>(async ({ id, session, droits }) => {
   const rows = await db.$queryRaw<Array<Record<string, unknown>>>`
     SELECT c.*, cl.nom AS client_nom, cl.telephone AS client_tel
     FROM commandes c
@@ -41,7 +42,8 @@ export const GET = route<{ id: string }>(async ({ id }) => {
     }),
   ]);
 
-  return NextResponse.json({ ...toPlain(rows[0]), historique, commande_origine, recommandes });
+  const voit = voitMontants({ ...droits, droits: session.user.droits });
+  return NextResponse.json({ ...masquerMontants(toPlain(rows[0]), voit), historique, commande_origine, recommandes });
 });
 
 export const PUT = route<{ id: string }>(async ({ req, id, droits }) => {

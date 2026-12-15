@@ -7,6 +7,7 @@ import { appliquerTentative, emettreDocuments } from "@/lib/documents-serveur";
 import { peutDeroger } from "@/lib/credit";
 import { controlerAction, resumeCredit } from "@/lib/credit-serveur";
 import { chargerDossier } from "@/lib/dossier";
+import { autorise, voitMontants } from "@/lib/rbac";
 import { annulerFacture, emettreFacture } from "@/lib/factures-serveur";
 import { libererTropPercu, recalculerCommandes } from "@/lib/finances";
 import { actionSchema } from "@/lib/validations/commande";
@@ -25,13 +26,14 @@ import {
 // Dans la même transaction : effets commande / devis, avenant, tentative de livraison, documents figés (OP, BL),
 // facture (émission / annulation), historique.
 
-export const GET = route<{ id: string }>(async ({ id, droits }) => {
+export const GET = route<{ id: string }>(async ({ id, session, droits }) => {
   const charge = await chargerDossier(id);
   if (!charge) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
   const { dossier } = charge;
   const { roles, estAdmin } = droits;
 
   const disponibles = actionsDisponibles(dossier);
+  const voit = voitMontants({ ...droits, droits: session.user.droits });
   return NextResponse.json({
     statut: dossier.statut,
     etape: etapeCourante(dossier),
@@ -46,11 +48,11 @@ export const GET = route<{ id: string }>(async ({ id, droits }) => {
         roles: a.roles,
         champs: a.champs ?? [],
         conditions: a.conditions?.(dossier) ?? [],
-        avertissements: a.avertissements?.(dossier) ?? [],
+        avertissements: voit ? (a.avertissements?.(dossier) ?? []) : [],
         autorise: peutAgir(a, roles, estAdmin),
         // Contrôle de crédit client (lib/credit) : affiché avant la confirmation, la dérogation se saisit dans le dialogue
         credit:
-          a.controleCredit && dossier.clientId !== null
+          voit && a.controleCredit && dossier.clientId !== null
             ? await resumeCredit(a.controleCredit, id, dossier.clientId, peutDeroger(roles, estAdmin))
             : null,
       }))
@@ -58,11 +60,15 @@ export const GET = route<{ id: string }>(async ({ id, droits }) => {
   });
 });
 
-export const POST = route<{ id: string }>(async ({ req, id, droits }) => {
+export const POST = route<{ id: string }>(async ({ req, id, session, droits }) => {
   // Forme du corps (lib/validations/commande) ; les contrôles métier restent dans verifier()
   const corps = await lireCorps(req, actionSchema);
   const action = getAction(corps.action);
   if (!action) return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
+  // Déplacement libre (sans contrôle de procédure) : réservé à la vue globale du pipeline
+  if (action.id === "deplacer" && !autorise({ ...droits, droits: session.user.droits }, "pipeline")) {
+    return NextResponse.json({ error: "Déplacement libre réservé à la vue globale du pipeline" }, { status: 403 });
+  }
   const saisie: Saisie = corps.saisie;
 
   const charge = await chargerDossier(id);

@@ -1,4 +1,7 @@
+import { getServerSession } from "next-auth";
+import { authOptions, droits } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { voitMontants } from "@/lib/rbac";
 import { encours } from "@/lib/finances";
 import { getParametres } from "@/lib/parametres";
 import { DEVIS, echeances } from "@/lib/devis";
@@ -120,8 +123,11 @@ export default async function DashboardPage() {
     getParametres(),
   ]);
 
+  const session = await getServerSession(authOptions);
+  const voit = !!session && voitMontants({ ...droits(session), droits: session.user.droits });
   const ca = Number(caResult._sum.prixChip7 ?? 0);
   const enAttente = enc.creances;
+  const debiteurs = voit ? enc.clients.filter((l) => l.balance > 0.004) : [];
   const duree = dureeMoyenne[0]?.duree ? Math.round(Number(dureeMoyenne[0].duree)) : null;
 
   // Échéances des devis : validation gérant + délai d'envoi (h) ; envoi + validité (j)
@@ -188,6 +194,7 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
 
+        {voit && (<>
         <Card>
           <CardContent className="p-5">
             <div className="flex items-center justify-between">
@@ -221,6 +228,7 @@ export default async function DashboardPage() {
             </div>
           </CardContent>
         </Card>
+        </>)}
 
         <Card>
           <CardContent className="p-5">
@@ -381,7 +389,7 @@ export default async function DashboardPage() {
                   </div>
                 </Link>
               ))}
-              {enc.clients.filter((l) => l.balance > 0.004).slice(0, 5).map((c) => (
+              {debiteurs.slice(0, 5).map((c) => (
                 <div
                   key={c.id}
                   className="flex items-center gap-3 rounded-lg border border-border p-3"
@@ -396,7 +404,7 @@ export default async function DashboardPage() {
                   <Badge variant="danger">{formatDA(c.balance, 0)}</Badge>
                 </div>
               ))}
-              {alertesDelai.length === 0 && devisEnRetard.length === 0 && devisExpires.length === 0 && enc.clients.filter((l) => l.balance > 0.004).length === 0 && (
+              {alertesDelai.length === 0 && devisEnRetard.length === 0 && devisExpires.length === 0 && debiteurs.length === 0 && (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <CheckCircle2 className="h-4 w-4 text-green-600" />
                   Aucune alerte — tout est sous contrôle.
@@ -408,6 +416,7 @@ export default async function DashboardPage() {
       </div>
 
       {/* Top clients */}
+      {voit && (
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -433,6 +442,7 @@ export default async function DashboardPage() {
           </div>
         </CardContent>
       </Card>
+      )}
     </div>
   );
 }

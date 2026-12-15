@@ -211,7 +211,9 @@ function LigneCommande({ e }: { e: ElementFile }) {
                   Devis {devis.numero}
                   {devis.version > 1 && ` (v${devis.version})`}
                 </Link>
-                <span className="font-mono text-sm font-semibold">{formatDA(devis.montant)}</span>
+                {devis.montant !== undefined && (
+                  <span className="font-mono text-sm font-semibold">{formatDA(devis.montant)}</span>
+                )}
               </>
             ) : (
               <Link href={lienFiche(e)} className="font-mono text-sm font-semibold text-primary hover:underline">
