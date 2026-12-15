@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { authOptions } from "@/lib/auth";
+import { authOptions, droits } from "@/lib/auth";
+import { voitMontants } from "@/lib/rbac";
 import { getServerSession } from "next-auth";
 import { encours } from "@/lib/finances";
 import { STATUTS_DUS, STATUTS_NON_CLOTURES } from "@/lib/workflow";
@@ -8,6 +9,9 @@ import { STATUTS_DUS, STATUTS_NON_CLOTURES } from "@/lib/workflow";
 export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Authentification requise" }, { status: 401 });
+  if (!voitMontants({ ...droits(session), droits: session.user.droits })) {
+    return NextResponse.json({ error: "Accès refusé : montants réservés" }, { status: 403 });
+  }
 
   const [totalCommandes, commandesEnCours, caResult, enc, statsStatut, topClients] = await Promise.all([
     db.commande.count(),

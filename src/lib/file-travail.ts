@@ -73,7 +73,8 @@ export interface ResumeCommande {
 export interface DevisFile {
   numero: string;
   version: number;
-  montant: number;
+  /** Absent pour qui ne voit pas les montants (rbac.voitMontants). */
+  montant?: number;
   statut: string;
 }
 

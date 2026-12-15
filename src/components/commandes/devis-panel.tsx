@@ -299,6 +299,8 @@ export function DevisPanel({
   const avenantModifiable =
     avenantEnCours && commande.statut !== STATUTS.CLOTUREE && commande.statut !== STATUTS.ANNULEE;
   // Vérification : le gérant corrige directement le devis soumis avant de le valider
+  // Le coefficient de marge n'est montré qu'à l'admin (les autres gardent celui du client)
+  const voitCoef = user.role === "admin";
   const estGerant = user.role === "admin" || (Array.isArray(user.roles) && user.roles.includes("gerant"));
   const verificationGerant = estGerant && recue && courant?.statut === DEVIS.SOUMIS;
   const editable =
@@ -975,6 +977,7 @@ export function DevisPanel({
             <div className="grid gap-4 sm:grid-cols-2">
               {editable ? (
                 <>
+                  {voitCoef && (
                   <Champ
                     label={
                       coefClient != null
@@ -991,6 +994,7 @@ export function DevisPanel({
                       onChange={(e) => majForm({ coefficient: e.target.value })}
                     />
                   </Champ>
+                  )}
                   <Champ label="Délai de production (jours)">
                     <Input
                       type="number"
@@ -1040,7 +1044,7 @@ export function DevisPanel({
               ) : (
                 courant && (
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:col-span-2">
-                    <Info2 label="Coefficient" valeur={`× ${courant.coefficient}`} />
+                    {voitCoef && <Info2 label="Coefficient" valeur={`× ${courant.coefficient}`} />}
                     <Info2
                       label="Délai de production"
                       valeur={courant.delaiProductionJ != null ? `${courant.delaiProductionJ} j` : "—"}
@@ -1066,7 +1070,7 @@ export function DevisPanel({
               {recap ? (
                 <dl className="space-y-1.5">
                   <LigneRecap label="Total des lignes" valeur={formatDA(recap.totalLignes)} />
-                  <LigneRecap label="Coefficient" valeur={`× ${recap.coefficient}`} />
+                  {voitCoef && <LigneRecap label="Coefficient" valeur={`× ${recap.coefficient}`} />}
                   {avecFacture ? (
                     <>
                       <LigneRecap label="Total HT" valeur={formatDA(recap.ht)} />
@@ -1092,7 +1096,7 @@ export function DevisPanel({
                   <p className="text-muted-foreground">
                     {avecFacture ? "Nouveau total TTC estimé" : "Nouveau montant estimé"} :{" "}
                     <span className="font-semibold text-foreground">{formatDA(previsu.du)}</span>
-                    {previsu.coefInconnu && " (hors coefficient du client, appliqué à l'enregistrement)"}
+                    {voitCoef && previsu.coefInconnu && " (hors coefficient du client, appliqué à l'enregistrement)"}
                   </p>
                 </div>
               )}

@@ -71,7 +71,12 @@ export interface ModuleDef {
 export const MODULES = [
   { id: "dashboard", label: "Tableau de bord", description: "Indicateurs de la page d'accueil", actions: ["lecture"] },
   { id: "file", label: "Ma file", description: "Commandes avec une action à faire", actions: ["lecture"] },
-  { id: "commandes", label: "Commandes et pipeline", description: "Liste, fiche, Kanban, création, modification", actions: ["lecture", "ecriture", "suppression"] },
+  { id: "atelier", label: "Pipeline — technique et atelier", description: "Onglet du pipeline, du tracé à la forme prête (liste et kanban) : tracé, lancement, fin de production, réception", actions: ["lecture"] },
+  { id: "pipeline", label: "Pipeline — vue globale", description: "Tous les statuts ; une commande s'y déplace librement, sans les contrôles de la procédure", actions: ["lecture"] },
+  { id: "commercial", label: "Pipeline — commercial", description: "Onglet du pipeline, de la demande reçue à la commande confirmée : accusé, devis, validation, envoi, réponse du client", actions: ["lecture"] },
+  { id: "logistique", label: "Pipeline — logistique", description: "Onglet du pipeline, de la forme prête à la livraison : BL, retrait, livreur, livraison confirmée", actions: ["lecture"] },
+  { id: "encaissement", label: "Pipeline — finance", description: "Onglet du pipeline, de la remise au client à la clôture : encaissement, facture, clôture", actions: ["lecture"] },
+  { id: "commandes", label: "Commandes", description: "Liste, fiche, pipeline, création, modification", actions: ["lecture", "ecriture", "suppression"] },
   { id: "procedure", label: "Actions de la procédure", description: "Faire avancer une commande (le rôle exigé par chaque étape reste vérifié)", actions: ["ecriture"] },
   { id: "fichiers", label: "Fichiers et documents", description: "Dessins, documents joints, aperçus", actions: ["lecture", "ecriture", "suppression"] },
   { id: "devis", label: "Devis", description: "Création, validation, conversion en commande", actions: ["lecture", "ecriture", "suppression"] },
@@ -127,20 +132,20 @@ const TOUT_SAUF_UTILISATEURS = Object.fromEntries(
 export const DROITS_PAR_DEFAUT: Matrice = {
   gerant: lire(TOUT_SAUF_UTILISATEURS),
   administration: lire({
-    dashboard: "r", file: "r", commandes: "rw", procedure: "w", fichiers: "rwd", devis: "rw",
+    dashboard: "r", file: "r", pipeline: "r", commercial: "r", logistique: "r", commandes: "rw", procedure: "w", fichiers: "rwd", devis: "rw",
     livraisons: "rw", factures: "rw", paiements: "rw", finances: "r", clients: "rw",
     articles: "r", traces: "r", indicateurs: "r", processus: "r", parametres: "r",
   }),
   technique: lire({
-    dashboard: "r", file: "r", commandes: "r", procedure: "w", fichiers: "rwd", devis: "r",
+    dashboard: "r", file: "r", atelier: "r", commandes: "r", procedure: "w", fichiers: "rwd", devis: "r",
     clients: "r", articles: "r", traces: "r", indicateurs: "r", processus: "r", parametres: "r",
   }),
   atelier: lire({
-    dashboard: "r", file: "r", commandes: "r", procedure: "w", fichiers: "rw", articles: "r",
+    dashboard: "r", file: "r", atelier: "r", commandes: "r", procedure: "w", fichiers: "rw", articles: "r",
     traces: "r", processus: "r", parametres: "r",
   }),
   finance: lire({
-    dashboard: "r", file: "r", commandes: "r", procedure: "w", fichiers: "r", devis: "r",
+    dashboard: "r", file: "r", pipeline: "r", encaissement: "r", commandes: "r", procedure: "w", fichiers: "r", devis: "r",
     livraisons: "r", factures: "rw", paiements: "rw", finances: "r", clients: "rw",
     indicateurs: "r", analyse: "r", processus: "r", parametres: "r",
   }),
@@ -199,10 +204,10 @@ const RULES: Rule[] = [
   { pattern: /^\/api\/commandes\/ordre-kanban(\/|$)/, module: "procedure" },
   { pattern: /^\/api\/commandes\/[^/]+\/(paiement|finance)(\/|$)/, module: "paiements" },
   { pattern: /^\/api\/commandes\/[^/]+\/(fichiers|documents|archive)(\/|$)/, module: "fichiers", lectureLibre: true },
-  { pattern: /^\/api\/commandes\/[^/]+\/devis(\/|$)/, module: "devis", lectureLibre: true },
+  { pattern: /^\/api\/commandes\/[^/]+\/devis(\/|$)/, module: "devis" },
   { pattern: /^\/api\/commandes(\/|$)/, module: "commandes", lectureLibre: true },
   { pattern: /^\/api\/apercu(\/|$)/, module: "fichiers", lectureLibre: true },
-  { pattern: /^\/api\/devis(\/|$)/, module: "devis", lectureLibre: true },
+  { pattern: /^\/api\/devis(\/|$)/, module: "devis" },
   { pattern: /^\/api\/bons-livraison(\/|$)/, module: "livraisons", lectureLibre: true },
   { pattern: /^\/api\/factures(\/|$)/, module: "factures" },
   { pattern: /^\/api\/clients\/[^/]+\/(versements|credit|finances)(\/|$)/, module: "paiements" },
@@ -216,6 +221,10 @@ const RULES: Rule[] = [
   { pattern: /^\/api\/import(\/|$)/, module: "import" },
   { pattern: /^\/api\/parametres(\/|$)/, module: "parametres", lectureLibre: true },
   { pattern: /^\/api\/file(\/|$)/, module: "file", lectureLibre: true },
+  { pattern: /^\/api\/atelier(\/|$)/, module: "atelier" },
+  { pattern: /^\/api\/logistique(\/|$)/, module: "logistique" },
+  { pattern: /^\/api\/pipeline\/commercial(\/|$)/, module: "commercial" },
+  { pattern: /^\/api\/pipeline\/finance(\/|$)/, module: "encaissement" },
   { pattern: /^\/api\/stats(\/|$)/, module: "dashboard" },
 
   // ── Pages (sous /app) ──
@@ -235,6 +244,7 @@ const RULES: Rule[] = [
   { pattern: /^\/app\/import(\/|$)/, module: "import" },
   { pattern: /^\/app\/parametres(\/|$)/, module: "parametres" },
   { pattern: /^\/app\/file(\/|$)/, module: "file" },
+  { pattern: /^\/app\/atelier(\/|$)/, module: "atelier" }, // ancienne adresse, redirigée vers l'onglet du pipeline
   // Impressions : rattachées au module du document imprimé
   { pattern: /^\/app\/imprimer\/devis(\/|$)/, module: "devis" },
   { pattern: /^\/app\/imprimer\/bon-livraison(\/|$)/, module: "livraisons" },
@@ -285,4 +295,34 @@ export function canAccess(
 
   const d = user.droits ?? cumuler(DROITS_PAR_DEFAUT, profilsDe(user.roles));
   return peut(d, rule.module, action);
+}
+
+type Utilisateur = { estAdmin: boolean; roles?: unknown; droits?: DroitsCompacts | null };
+
+const droitsEffectifs = (u: Utilisateur) => u.droits ?? cumuler(DROITS_PAR_DEFAUT, profilsDe(u.roles));
+
+/** Même test que canAccess pour un module, utilisable dans un écran (onglets de la fiche commande). */
+export function autorise(u: Utilisateur, module: ModuleId, action: Action = "lecture"): boolean {
+  return u.estAdmin || peut(droitsEffectifs(u), module, action);
+}
+
+/**
+ * Montants (prix, versé, reste à payer, devis, chiffre d'affaires, créances) : visibles
+ * de qui lit les devis, les paiements ou les finances. L'atelier, par défaut, n'en voit aucun.
+ */
+export function voitMontants(u: Utilisateur): boolean {
+  if (u.estAdmin) return true;
+  const d = droitsEffectifs(u);
+  return peut(d, "devis", "lecture") || peut(d, "paiements", "lecture") || peut(d, "finances", "lecture");
+}
+
+/** Colonnes d'argent de la table commandes (noms SQL, tels que renvoyés par les requêtes brutes). */
+const COLONNES_MONTANTS = ["prix_chip7", "prix_public", "verse", "reste_a_payer", "statut_financier", "facture_active", "avec_facture"];
+
+/** Retire les montants d'une ligne commande pour qui ne doit pas les voir. */
+export function masquerMontants<T extends Record<string, unknown>>(ligne: T, voit: boolean): T {
+  if (voit) return ligne;
+  const copie: Record<string, unknown> = { ...ligne };
+  for (const c of COLONNES_MONTANTS) delete copie[c];
+  return copie as T;
 }

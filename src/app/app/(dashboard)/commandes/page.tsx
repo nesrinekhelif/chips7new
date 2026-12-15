@@ -157,6 +157,8 @@ export default function CommandesPage() {
     return matchSearch && matchStatut && matchFinance && matchRaccourci;
   });
 
+  // L'API retire les montants à qui ne doit pas les voir (rbac.voitMontants)
+  const voit = commandes.length === 0 || commandes[0].prix_chip7 !== undefined;
   const raccourciActif = RACCOURCIS.find((r) => r.id === raccourci);
   const filtresActifs = raccourci !== "toutes" || statutFilter !== "all" || financeFilter !== "all" || !!search;
   function toutAfficher() {
@@ -330,10 +332,12 @@ export default function CommandesPage() {
                 <TableHead>Client</TableHead>
                 <TableHead>Date</TableHead>
                 <TableHead>Statut</TableHead>
+                {voit && (<>
                 <TableHead>Finance</TableHead>
                 <TableHead className="text-right">Montant dû</TableHead>
                 <TableHead className="text-right">Versé</TableHead>
                 <TableHead className="text-right">Reste</TableHead>
+                </>)}
                 <TableHead className="text-center">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -411,6 +415,7 @@ export default function CommandesPage() {
                         {cmd.statut}
                       </Badge>
                     </TableCell>
+                    {voit && (<>
                     <TableCell>
                       <BadgeFinancier statut={cmd.statut_financier} />
                     </TableCell>
@@ -430,6 +435,7 @@ export default function CommandesPage() {
                         </span>
                       )}
                     </TableCell>
+                    </>)}
                     <TableCell>
                       <div className="flex items-center justify-center gap-1">
                         <Button variant="ghost" size="icon" className="h-8 w-8" asChild>
