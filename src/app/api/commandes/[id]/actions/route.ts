@@ -78,7 +78,7 @@ export const POST = route<{ id: string }>(async ({ req, id, session, droits }) =
   const { roles, estAdmin, nom } = droits;
   if (!peutAgir(action, roles, estAdmin)) {
     return NextResponse.json(
-      { error: `Action « ${action.label} » réservée à : ${action.roles.join(", ")}` },
+      { error: `Action « ${action.label} » réservée à : ${action.roles.join(", ") || "l’administrateur"}` },
       { status: 403 }
     );
   }

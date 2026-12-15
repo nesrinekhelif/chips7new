@@ -1024,14 +1024,15 @@ export const ACTIONS: ActionDef[] = [
     commentaire: (d, s) => `Statut forcé (${d.statut} → ${txt(s, "statut")}) : ${txt(s, "motif")}`,
   },
   // Pipeline : déplacement libre d'une carte entre les colonnes des commandes (décision du 2026-10-04) —
-  // aucune condition, aucun motif, tous les rôles ; tracé dans l'historique. Pas proposé dans la fiche.
+  // aucune condition, aucun motif ; tracé dans l'historique. Pas proposé dans la fiche.
+  // Réservé à l'administrateur depuis le 2026-12-15 (aucun rôle : peutAgir laisse passer l'admin seul).
   {
     id: "deplacer",
     label: "Déplacer dans le pipeline",
     description: "Changement de statut libre depuis le pipeline, tracé dans l'historique.",
     etape: 0,
     de: STATUTS_PIPELINE,
-    roles: [...ROLES],
+    roles: [],
     // Un devis refusé (annulé avant acceptation) n'est pas dans le pipeline
     visible: (d) => !auStadeDevis(d),
     champs: [

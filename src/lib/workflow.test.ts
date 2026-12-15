@@ -83,10 +83,11 @@ describe("auStadeDevis — un dossier devient commande à l'acceptation", () => 
 });
 
 describe("définition des actions", () => {
-  it("chaque action a des identifiants uniques et au moins un rôle", () => {
+  it("chaque action a des identifiants uniques et au moins un rôle (sauf deplacer)", () => {
     const ids = ACTIONS.map((a) => a.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const a of ACTIONS) expect(a.roles.length).toBeGreaterThan(0);
+    // Sauf le déplacement libre du pipeline : aucun rôle, réservé à l'administrateur
+    for (const a of ACTIONS) if (a.id !== "deplacer") expect(a.roles.length).toBeGreaterThan(0);
   });
 });
 
@@ -398,8 +399,9 @@ describe("rôles (RACI)", () => {
 
 describe("deplacer — pipeline sans contrainte", () => {
   const a = () => action("deplacer");
-  it("tous les rôles, aucune condition : n'importe quelle colonne, en avant comme en arrière", () => {
-    expect(peutAgir(a(), ["atelier"], false)).toBe(true);
+  it("admin seul, aucune condition : n'importe quelle colonne, en avant comme en arrière", () => {
+    expect(peutAgir(a(), ["atelier", "gerant", "administration", "technique", "finance"], false)).toBe(false);
+    expect(peutAgir(a(), [], true)).toBe(true);
     const d = dossier({ statut: STATUTS.CONFIRMEE, reste: 5000 });
     expect(verifier(a(), d, { statut: STATUTS.CLOTUREE }).ok).toBe(true);
     expect(statutCible(a(), { statut: STATUTS.CLOTUREE })).toBe(STATUTS.CLOTUREE);

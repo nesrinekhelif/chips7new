@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-import { Info, KanbanSquare, List, Loader2, RefreshCw, Search } from "lucide-react";
+import { Info, KanbanSquare, List, Loader2, RefreshCw, Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -223,11 +223,25 @@ export function SuiviBoard<T extends LigneSuivi>({ config }: { config: ConfigSui
             )}
           >
             {config.colonnes.map((c) => (
-              <button key={c.id} type="button" onClick={() => setFiltre(filtre === c.id ? null : c.id)} className="text-left">
-                <Card className={cn("cmyk-border-top h-full transition-colors", filtre === c.id && "border-primary")}>
-                  <CardContent className="p-4">
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setFiltre(filtre === c.id ? null : c.id)}
+                aria-pressed={filtre === c.id}
+                title={`${c.aide}. Cliquer pour ne montrer que cette étape.`}
+                className="group rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Card
+                  className={cn(
+                    "cmyk-border-top h-full transition-colors group-hover:border-primary/60",
+                    filtre === c.id && "border-primary bg-primary/5"
+                  )}
+                >
+                  <CardContent className="flex h-full flex-col justify-between gap-1 p-4">
                     <p className="text-xs text-muted-foreground">{c.titre}</p>
-                    <p className="text-2xl font-bold">{nb(c.id)}</p>
+                    <p className={cn("text-2xl font-bold tabular-nums", nb(c.id) === 0 && "text-muted-foreground/60")}>
+                      {nb(c.id)}
+                    </p>
                   </CardContent>
                 </Card>
               </button>
@@ -239,25 +253,20 @@ export function SuiviBoard<T extends LigneSuivi>({ config }: { config: ConfigSui
               <div className="relative min-w-[200px] flex-1">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  name="recherche"
+                  aria-label="Rechercher"
                   placeholder={config.placeholder}
                   value={recherche}
                   onChange={(e) => setRecherche(e.target.value)}
                   className="pl-10"
                 />
               </div>
-              <select
-                value={filtre ?? ""}
-                onChange={(e) => setFiltre(e.target.value || null)}
-                className="h-11 rounded-md border border-input bg-white px-3 text-sm"
-                aria-label="Filtrer par étape"
-              >
-                <option value="">Toutes les étapes</option>
-                {config.colonnes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.titre}
-                  </option>
-                ))}
-              </select>
+              {filtre && (
+                <Button variant="outline" className="h-11" onClick={() => setFiltre(null)}>
+                  Étape : {titre(filtre)}
+                  <X className="h-4 w-4" aria-label="Effacer le filtre" />
+                </Button>
+              )}
             </CardContent>
           </Card>
 
@@ -282,7 +291,23 @@ export function SuiviBoard<T extends LigneSuivi>({ config }: { config: ConfigSui
                   {lignes.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={5 + config.colonnesTable.length} className="py-8 text-center text-muted-foreground">
-                        Aucune commande.
+                        {filtre || q ? (
+                          <>
+                            Aucune commande ne correspond.{" "}
+                            <button
+                              type="button"
+                              className="font-medium text-primary hover:underline"
+                              onClick={() => {
+                                setFiltre(null);
+                                setRecherche("");
+                              }}
+                            >
+                              Tout afficher
+                            </button>
+                          </>
+                        ) : (
+                          "Aucune commande en cours : rien à faire ici pour le moment."
+                        )}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -378,7 +403,7 @@ function Kanban<T extends LigneSuivi>({
         return (
           <div
             key={c.id}
-            className="flex min-w-[230px] flex-1 flex-col"
+            className="flex min-w-[200px] flex-1 flex-col"
             onDragOver={(e) => {
               e.preventDefault();
               setSurvol(c.id);
@@ -414,23 +439,29 @@ function Kanban<T extends LigneSuivi>({
                         glissee?.id === f.id && "opacity-40"
                       )}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <Link
-                            href={`/app/commandes/${f.id}`}
-                            draggable={false}
-                            className="font-mono text-sm font-semibold text-primary hover:underline"
-                          >
-                            {f.numero}
-                          </Link>
-                          <p className="truncate text-xs text-muted-foreground">{f.client ?? "—"}</p>
-                        </div>
-                        {config.etat(f)}
+                      <div className="min-w-0">
+                        <Link
+                          href={`/app/commandes/${f.id}`}
+                          draggable={false}
+                          className="font-mono text-sm font-semibold text-primary hover:underline"
+                        >
+                          {f.numero}
+                        </Link>
+                        <p className="truncate text-xs text-muted-foreground" title={f.client ?? undefined}>
+                          {f.client ?? "—"}
+                        </p>
                       </div>
+                      <div>{config.etat(f)}</div>
                       {config.carte?.(f)}
                       <div className="flex flex-wrap gap-1.5">{boutons(f)}</div>
+                      <DeplacerVers config={config} f={f} onDeposer={onDeposer} />
                     </div>
                   ))}
+                  {items.length === 0 && (
+                    <p className="rounded-md border border-dashed py-6 text-center text-xs text-muted-foreground">
+                      Rien à cette étape
+                    </p>
+                  )}
                 </div>
               </CardContent>
             </Card>
@@ -439,6 +470,41 @@ function Kanban<T extends LigneSuivi>({
       })}
     </div>
   );
+}
+
+/** Alternative au glisser, au clavier : seules les étapes permises par la procédure sont proposées. */
+function DeplacerVers<T extends LigneSuivi>({
+  config,
+  f,
+  onDeposer,
+}: {
+  config: ConfigSuivi<T>;
+  f: T;
+  onDeposer: (f: T, vers: string) => void;
+}) {
+  const cibles = config.colonnes.filter((c) => c.id !== f.colonne && config.deplacement(f, c.id));
+  if (cibles.length === 0) return null;
+  return (
+    <select
+      name={`deplacer-${f.id}`}
+      value=""
+      onChange={(e) => e.target.value && onDeposer(f, e.target.value)}
+      aria-label={`Déplacer ${f.numero} vers…`}
+      className="h-8 w-full rounded-md border border-input bg-white px-2 text-xs text-muted-foreground"
+    >
+      <option value="">Déplacer vers…</option>
+      {cibles.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.titre}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** « 1 livrée », « 2 livrées » : accord du participe dans les résumés des onglets. */
+export function accord(n: number, mot: string) {
+  return `${n} ${mot}${n > 1 ? "s" : ""}`;
 }
 
 /** Pastille d'état commune aux onglets : verte quand c'est prêt, ambre quand on attend quelque chose. */

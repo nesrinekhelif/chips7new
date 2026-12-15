@@ -1,7 +1,7 @@
 "use client";
 
 import { Archive, Banknote, Receipt } from "lucide-react";
-import { Pastille, SuiviBoard, type ConfigSuivi } from "@/components/pipeline/suivi-board";
+import { Pastille, SuiviBoard, accord, type ConfigSuivi } from "@/components/pipeline/suivi-board";
 import { COLONNES, JOURS_CLOTUREES, actionDuDeplacement, type Colonne } from "@/lib/encaissement";
 import { formatDA, formatDate } from "@/lib/utils";
 
@@ -39,7 +39,7 @@ const CONFIG: ConfigSuivi<Dossier> = {
   deplacement: (f, vers) => actionDuDeplacement(f.colonne, vers as Colonne),
   messageDeplacement: "L'encaissement se saisit sur la fiche commande ; ensuite la facture (si demandée), puis la clôture.",
   resume: (nb) =>
-    `${nb("encaisser")} à encaisser, ${nb("facturer")} à facturer, ${nb("cloturer")} à clôturer, ${nb("cloturees")} clôturées en ${JOURS_CLOTUREES} jours`,
+    `${nb("encaisser")} à encaisser, ${nb("facturer")} à facturer, ${nb("cloturer")} à clôturer, ${accord(nb("cloturees"), "clôturée")} en ${JOURS_CLOTUREES} jours`,
   recherche: (f) => [f.numero, f.client, f.facture],
   placeholder: "Rechercher par n° commande, client, facture…",
   colonnesTable: [
