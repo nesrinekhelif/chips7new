@@ -4,6 +4,7 @@ import {
   STATUTS_DEVIS,
   arrondi2,
   calculerDevis,
+  decouperPage,
   devisModifiable,
   echeances,
   numeroDevis,
@@ -134,5 +135,14 @@ describe("devis courant et avenant (lot 5)", () => {
     expect(estAvenantEnCours({ statut: "Brouillon", avenant: true })).toBe(true);
     expect(estAvenantEnCours({ statut: "Brouillon" })).toBe(false);
     expect(estAvenantEnCours(null)).toBe(false);
+  });
+});
+
+describe("decouperPage", () => {
+  it("prend d'abord les dossiers à chiffrer, puis les devis", () => {
+    expect(decouperPage(3, 1, 2)).toEqual({ aChiffrer: { debut: 0, fin: 2 }, devisSkip: 0, devisTake: 0 });
+    expect(decouperPage(3, 2, 2)).toEqual({ aChiffrer: { debut: 2, fin: 3 }, devisSkip: 0, devisTake: 1 });
+    expect(decouperPage(3, 3, 2)).toEqual({ aChiffrer: { debut: 0, fin: 0 }, devisSkip: 1, devisTake: 2 });
+    expect(decouperPage(0, 2, 50)).toEqual({ aChiffrer: { debut: 0, fin: 0 }, devisSkip: 50, devisTake: 50 });
   });
 });

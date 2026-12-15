@@ -144,3 +144,15 @@ export function echeances(
     expire: !clos && !!valableJusquau && maintenant.getTime() > valableJusquau.getTime(),
   };
 }
+
+/**
+ * Découpe d'une page dans la liste « dossiers à chiffrer, puis devis » : les `nbAChiffrer` premiers
+ * rangs viennent des dossiers (calculés en mémoire), la suite des devis (paginés en base).
+ */
+export function decouperPage(nbAChiffrer: number, page: number, taille: number) {
+  const debut = (page - 1) * taille;
+  const finAChiffrer = Math.min(debut + taille, nbAChiffrer);
+  const aChiffrer = debut < nbAChiffrer ? { debut, fin: finAChiffrer } : { debut: 0, fin: 0 };
+  const nbPris = aChiffrer.fin - aChiffrer.debut;
+  return { aChiffrer, devisSkip: Math.max(0, debut - nbAChiffrer), devisTake: taille - nbPris };
+}

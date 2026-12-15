@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ArrowLeft, ExternalLink, FileText, Loader2, Package } from "lucide-react";
@@ -11,18 +11,21 @@ import { CommandeForm, formDepuisCommande } from "@/components/commandes/command
 import { numeroDevisDeCommande } from "@/lib/devis";
 import { StatutDevisSelect } from "@/components/devis/statut-devis-select";
 import { FichiersDevis } from "@/components/devis/fichiers-devis";
+import { SupprimerDevisButton } from "@/components/devis/supprimer-devis-button";
+import { auStadeDevis } from "@/lib/workflow";
 import { ActionDialog, type ActionProposee } from "@/components/commandes/action-dialog";
 import { useToast } from "@/components/ui/toast";
 
-type Commande = CommandePourDevis & { numero_commande: string };
+type Commande = CommandePourDevis & { numero_commande: string; date_confirmation: string | null; origine: string };
 
 /**
  * Gestion d'un devis (identifié par sa commande) : changement direct du statut, onglet Devis
  * (édition du brouillon) et onglet Commande (informations du dossier : client, fichier, dimensions…).
  */
 export default function DevisGestionPage() {
-  const { id } = useParams<{ id: string }>();
-  const commandeId = Number(id);
+  // L'adresse porte l'identifiant de la commande (un dossier « À chiffrer » n'a pas encore de devis)
+  const { commandeId: param } = useParams<{ commandeId: string }>();
+  const commandeId = Number(param);
   const [commande, setCommande] = useState<Commande | null>(null);
   const [courant, setCourant] = useState<{ id: number; statut: string } | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -32,6 +35,7 @@ export default function DevisGestionPage() {
   // Action de procédure ouverte depuis le devis (validation ou ajustement par le gérant)
   const [action, setAction] = useState<ActionProposee | null>(null);
   const { toast } = useToast();
+  const router = useRouter();
   // Arrivée depuis « Ma file » (?retour=file) : on y revient après la validation
   const [retourFile, setRetourFile] = useState(false);
   useEffect(() => {
@@ -90,12 +94,23 @@ export default function DevisGestionPage() {
             </p>
           </div>
         </div>
-        <Button asChild size="sm" variant="outline">
-          <Link href={`/app/commandes/${commandeId}`}>
-            <ExternalLink className="h-4 w-4" />
-            Fiche complète
-          </Link>
-        </Button>
+        <div className="flex items-center gap-2">
+          {commande &&
+            auStadeDevis({ statut: commande.statut, dateConfirmation: commande.date_confirmation, origine: commande.origine }) && (
+              <SupprimerDevisButton
+                commandeId={commandeId}
+                numero={numeroDevisDeCommande(commande.numero_commande)}
+                onDeleted={() => router.push(retourFile ? "/app/file" : "/app/devis")}
+                avecTexte
+              />
+            )}
+          <Button asChild size="sm" variant="outline">
+            <Link href={`/app/commandes/${commandeId}`}>
+              <ExternalLink className="h-4 w-4" />
+              Fiche complète
+            </Link>
+          </Button>
+        </div>
       </div>
 
       {erreur ? (

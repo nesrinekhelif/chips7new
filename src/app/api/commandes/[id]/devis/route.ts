@@ -7,7 +7,8 @@ import { DEVIS, calculerDevis, devisModifiable, estAvenantEnCours, numeroDevis, 
 import { devisDeLaCommande, whereDevisCourant } from "@/lib/devis-serveur";
 import { getParametres } from "@/lib/parametres";
 import { prixCompose } from "@/lib/articles-composes";
-import { STATUTS } from "@/lib/workflow";
+import { STATUTS, auStadeDevis } from "@/lib/workflow";
+import { deleteFile, isConfigured } from "@/lib/storage";
 
 // Devis d'une commande : lecture des versions, enregistrement du brouillon
 // (à la réception, ou brouillon d'avenant après confirmation).
@@ -167,4 +168,38 @@ export const PUT = route<{ id: string }>(
     return NextResponse.json(await devisDeLaCommande(id));
   },
   { roles: ["administration", "gerant"] }
+);
+
+// Suppression d'un devis = suppression de tout le dossier tant qu'il est au stade devis
+// (versions, fichiers, commande non confirmée). Après acceptation, il faut annuler la commande.
+export const DELETE = route<{ id: string }>(
+  async ({ id }) => {
+    const commande = await db.commande.findUnique({
+      where: { id },
+      include: {
+        fichiers: { select: { cleStockage: true } },
+        devis: { select: { statut: true } },
+        _count: { select: { affectations: true, factures: true } },
+      },
+    });
+    if (!commande) throw new ErreurApi(404, "Dossier introuvable");
+    if (!auStadeDevis(commande) || commande.devis.some((d) => d.statut === DEVIS.ACCEPTE)) {
+      throw new ErreurApi(409, "Ce devis a été accepté : le dossier est devenu une commande, annulez-la plutôt.");
+    }
+    // Ne pas perdre l'historique financier
+    if (commande._count.affectations > 0 || commande._count.factures > 0) {
+      throw new ErreurApi(409, "Ce dossier a des versements ou des factures : il ne peut pas être supprimé.");
+    }
+
+    // Les versions de devis ne partent pas en cascade (elles resteraient « Sans commande »)
+    await db.$transaction([
+      db.devis.deleteMany({ where: { commandeId: id } }),
+      db.commande.delete({ where: { id } }),
+    ]);
+    if (isConfigured()) {
+      await Promise.allSettled(commande.fichiers.map((f) => deleteFile(f.cleStockage)));
+    }
+    return NextResponse.json({ message: "Devis supprimé" });
+  },
+  { roles: ["gerant"], refus: "Seuls l'administrateur et le gérant peuvent supprimer un devis" }
 );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,18 +13,17 @@ import { Pencil, Plus, Search } from "lucide-react";
 import { cn, formatDA, formatDate } from "@/lib/utils";
 import { DEVIS_BADGE } from "@/components/commandes/devis-panel";
 import { StatutDevisSelect } from "@/components/devis/statut-devis-select";
-import { DEVIS, STATUTS_DEVIS, numeroDevisDeCommande } from "@/lib/devis";
-import { auStadeDevis } from "@/lib/workflow";
+import { SupprimerDevisButton } from "@/components/devis/supprimer-devis-button";
+import { DEVIS, STATUTS_DEVIS } from "@/lib/devis";
 
-/** Ligne de GET /api/devis */
-interface DevisListe {
+/** Ligne de GET /api/devis : une version de devis, ou un dossier dont le devis n'est pas encore saisi. */
+interface Ligne {
+  cle: string;
   id: number;
   numeroDevis: string;
   version: number;
   statut: string;
   montant: number;
-  montantHt: number;
-  montantTtc: number;
   commandeId: number | null;
   numeroCommande: string | null;
   clientNom: string | null;
@@ -33,21 +32,14 @@ interface DevisListe {
   dateEnvoi: string | null;
   dateValidationClient: string | null;
   estimationPreliminaire: boolean;
+  commandeConfirmee: boolean;
 }
 
-/** Ligne de GET /api/commandes (champs utiles ici) */
-interface DossierListe {
-  id: number;
-  numero_commande: string;
-  client_nom: string | null;
+interface Compteur {
   statut: string;
-  origine: string;
-  date_commande: string;
-  date_confirmation: string | null;
+  count: number;
+  total: number;
 }
-
-/** Ligne affichée : une version de devis, ou un dossier dont le devis n'est pas encore saisi. */
-type Ligne = DevisListe & { cle: string; commandeConfirmee: boolean };
 
 const REMPLACE: string = DEVIS.REMPLACE;
 /** Dossier créé dont le devis n'a pas encore de ligne enregistrée. */
@@ -55,85 +47,53 @@ const A_CHIFFRER = "À chiffrer";
 /** Filtre par défaut : versions en cours (les versions remplacées sont masquées). */
 const EN_COURS = "en_cours";
 const TOUS = "all";
+const TAILLE_PAGE = 50;
 
 export default function DevisPage() {
   const [lignes, setLignes] = useState<Ligne[]>([]);
+  const [compteurs, setCompteurs] = useState<Compteur[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [recherche, setRecherche] = useState("");
   const [statutFilter, setStatutFilter] = useState(EN_COURS);
   const [loading, setLoading] = useState(true);
   const [erreur, setErreur] = useState<string | null>(null);
 
+  // La recherche part au serveur après une courte pause de saisie
+  useEffect(() => {
+    const t = setTimeout(() => setRecherche(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  // Nouveau filtre : retour à la première page
+  useEffect(() => setPage(1), [recherche, statutFilter]);
+
   const load = useCallback(async () => {
-    const [devisRes, cmdRes] = await Promise.all([fetch("/api/devis"), fetch("/api/commandes")]);
-    const devis = await devisRes.json().catch(() => null);
-    const dossiers = await cmdRes.json().catch(() => null);
-    if (!devisRes.ok) setErreur(devis?.error || "Impossible de charger les devis");
-
-    const liste: DevisListe[] = Array.isArray(devis) ? devis : [];
-    const parId = new Map<number, DossierListe>(
-      (Array.isArray(dossiers) ? (dossiers as DossierListe[]) : []).map((c) => [c.id, c])
-    );
-    const confirme = (id: number | null) => {
-      const c = id ? parId.get(id) : undefined;
-      return !!c && !auStadeDevis({ statut: c.statut, dateConfirmation: c.date_confirmation, origine: c.origine });
-    };
-    const avecDevis = new Set(liste.filter((d) => d.statut !== REMPLACE).map((d) => d.commandeId));
-
-    // Dossiers au stade devis sans version enregistrée : à chiffrer
-    const aChiffrer: Ligne[] = [...parId.values()]
-      .filter((c) => !avecDevis.has(c.id) && auStadeDevis({ statut: c.statut, dateConfirmation: c.date_confirmation, origine: c.origine }))
-      .map((c) => ({
-        cle: `c-${c.id}`,
-        id: 0,
-        numeroDevis: numeroDevisDeCommande(c.numero_commande),
-        version: 1,
-        statut: A_CHIFFRER,
-        montant: 0,
-        montantHt: 0,
-        montantTtc: 0,
-        commandeId: c.id,
-        numeroCommande: c.numero_commande,
-        clientNom: c.client_nom,
-        dateCreation: c.date_commande,
-        dateValidationGerant: null,
-        dateEnvoi: null,
-        dateValidationClient: null,
-        estimationPreliminaire: false,
-        commandeConfirmee: false,
-      }));
-
-    setLignes([
-      ...aChiffrer,
-      ...liste.map((d) => ({ ...d, cle: `d-${d.id}`, commandeConfirmee: confirme(d.commandeId) })),
-    ]);
+    const params = new URLSearchParams({ statut: statutFilter, page: String(page), taille: String(TAILLE_PAGE) });
+    if (recherche) params.set("q", recherche);
+    const res = await fetch(`/api/devis?${params}`).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (!res?.ok || !data) {
+      setErreur(data?.error || "Impossible de charger les devis");
+    } else {
+      setErreur(null);
+      setLignes(data.lignes);
+      setTotal(data.total);
+      setCompteurs(data.compteurs);
+    }
     setLoading(false);
-  }, []);
+  }, [statutFilter, page, recherche]);
 
   useEffect(() => {
     setLoading(true);
-    load();
+    void load();
   }, [load]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return lignes.filter((d) => {
-      const ms =
-        !q ||
-        d.numeroDevis.toLowerCase().includes(q) ||
-        (d.numeroCommande || "").toLowerCase().includes(q) ||
-        (d.clientNom || "").toLowerCase().includes(q);
-      const mf =
-        statutFilter === TOUS ||
-        (statutFilter === EN_COURS ? d.statut !== REMPLACE : d.statut === statutFilter);
-      return ms && mf;
-    });
-  }, [lignes, search, statutFilter]);
-
-  // Compteurs par statut (hors versions remplacées)
-  const kpis = [A_CHIFFRER, ...STATUTS_DEVIS.filter((s) => s !== REMPLACE)].map((s) => {
-    const liste = lignes.filter((d) => d.statut === s);
-    return { statut: s, count: liste.length, total: liste.reduce((sum, d) => sum + Number(d.montant || 0), 0) };
-  });
+  // Compteurs par statut (hors versions remplacées), sur toute la base
+  const kpis = [A_CHIFFRER, ...STATUTS_DEVIS.filter((s) => s !== REMPLACE)].map(
+    (s) => compteurs.find((c) => c.statut === s) ?? { statut: s, count: 0, total: 0 }
+  );
+  const nbPages = Math.max(1, Math.ceil(total / TAILLE_PAGE));
 
   return (
     <div className="space-y-6">
@@ -229,12 +189,12 @@ export default function DevisPage() {
                 <TableRow>
                   <TableCell colSpan={11} className="text-center text-destructive py-8">{erreur}</TableCell>
                 </TableRow>
-              ) : filtered.length === 0 ? (
+              ) : lignes.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={11} className="text-center text-muted-foreground py-8">Aucun devis trouvé.</TableCell>
                 </TableRow>
               ) : (
-                filtered.map((d) => (
+                lignes.map((d) => (
                   <TableRow key={d.cle} className={d.statut === REMPLACE ? "opacity-60" : undefined}>
                     <TableCell className="font-mono text-xs font-medium">
                       {d.numeroDevis}
@@ -259,7 +219,7 @@ export default function DevisPage() {
                     <TableCell>
                       {/* Version en cours : statut modifiable directement ; sinon simple badge */}
                       {d.id > 0 && d.statut !== REMPLACE ? (
-                        <StatutDevisSelect devisId={d.id} statut={d.statut} onChange={load} />
+                        <StatutDevisSelect devisId={d.id} statut={d.statut} onChange={() => void load()} />
                       ) : (
                         <Badge className={DEVIS_BADGE[d.statut] || "badge-neutral"}>{d.statut}</Badge>
                       )}
@@ -271,12 +231,22 @@ export default function DevisPage() {
                     <TableCell className="hidden lg:table-cell text-xs text-muted-foreground">{formatDate(d.dateValidationClient)}</TableCell>
                     <TableCell>
                       {d.commandeId && d.statut !== REMPLACE && (
-                        <Button size="sm" variant="outline" asChild>
-                          <Link href={`/app/devis/${d.commandeId}`}>
-                            <Pencil className="h-3.5 w-3.5" />
-                            Gérer
-                          </Link>
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          <Button size="sm" variant="outline" asChild>
+                            <Link href={`/app/devis/${d.commandeId}`}>
+                              <Pencil className="h-3.5 w-3.5" />
+                              Gérer
+                            </Link>
+                          </Button>
+                          {/* Dossier encore au stade devis : supprimable (après acceptation, on annule la commande) */}
+                          {!d.commandeConfirmee && (
+                            <SupprimerDevisButton
+                              commandeId={d.commandeId}
+                              numero={d.numeroDevis}
+                              onDeleted={() => void load()}
+                            />
+                          )}
+                        </div>
                       )}
                     </TableCell>
                   </TableRow>
@@ -284,6 +254,21 @@ export default function DevisPage() {
               )}
             </TableBody>
           </Table>
+          {total > TAILLE_PAGE && (
+            <div className="flex items-center justify-between gap-3 border-t p-3 text-sm">
+              <span className="text-muted-foreground">
+                {(page - 1) * TAILLE_PAGE + 1}–{Math.min(page * TAILLE_PAGE, total)} sur {total}
+              </span>
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>
+                  Précédent
+                </Button>
+                <Button size="sm" variant="outline" disabled={page >= nbPages || loading} onClick={() => setPage(page + 1)}>
+                  Suivant
+                </Button>
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
