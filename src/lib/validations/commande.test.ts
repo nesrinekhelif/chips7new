@@ -84,11 +84,12 @@ describe("commandeUpdateSchema (PUT /api/commandes/[id])", () => {
     expect(commandeUpdateSchema.parse({ statut: "Reçue" })).toEqual({ statut: "Reçue" });
   });
 
-  it("nom du fichier vide ou absent de type texte : message d'origine", () => {
-    for (const nomFichier of ["", "   ", null, 12]) {
+  it("nom du fichier : vide accepté (devis sans fichier), non-texte refusé", () => {
+    expect(commandeUpdateSchema.parse({ nomFichier: "   " })).toEqual({ nomFichier: "" });
+    for (const nomFichier of [null, 12]) {
       expect(erreur(commandeUpdateSchema, { nomFichier })).toEqual({
-        error: "Le nom du fichier est obligatoire",
-        fieldErrors: { nomFichier: "Le nom du fichier est obligatoire" },
+        error: "Nom du fichier invalide",
+        fieldErrors: { nomFichier: "Nom du fichier invalide" },
       });
     }
   });

@@ -2,7 +2,7 @@
 // Pur (aucun accès base ni stockage) : utilisé par POST /api/commandes/[id]/recommander,
 // GET /api/traces et la page « Base de tracés ».
 
-import type { TypeFichier } from "./fichiers";
+import { cleStockageCommande, nomSansExtension, type ContexteStockageCommande, type TypeFichier } from "./fichiers";
 import { STATUTS } from "./workflow";
 
 /** Fichiers archivés d'un tracé (affichés dans la base de tracés, recopiés par une recommande). */
@@ -60,11 +60,12 @@ export function extension(f: Pick<FichierSource, "cleStockage" | "nomOriginal">)
 
 /**
  * Fichiers à recopier dans la recommande (types TYPES_TRACE, dans l'ordre reçu) et leur nouvelle clé
- * `commandes/<nouvelId>/<suffixe>.<ext>` ; `suffixe(i)` fournit la partie unique (horodatage + aléa).
+ * `<client>/<date>/<commande>/<nom>-<suffixe>.<ext>` ; `contexte` décrit la commande destination et
+ * `suffixe(i)` fournit la partie unique (horodatage + aléa).
  */
 export function copiesPrevues(
   fichiers: readonly FichierSource[],
-  nouvelId: number,
+  contexte: ContexteStockageCommande,
   suffixe: (i: number) => string
 ): CopiePrevue[] {
   return fichiers
@@ -72,7 +73,7 @@ export function copiesPrevues(
     .map((f, i) => ({
       sourceId: f.id,
       sourceKey: f.cleStockage,
-      destKey: `commandes/${nouvelId}/${suffixe(i)}.${extension(f)}`,
+      destKey: cleStockageCommande(contexte, suffixe(i), extension(f), nomSansExtension(f.nomOriginal)),
       nomOriginal: f.nomOriginal,
       taille: BigInt(f.taille),
       contentType: f.contentType,
@@ -175,11 +176,7 @@ export interface TraceCommande {
 }
 
 const normaliser = (s: string | null | undefined) =>
-  (s ?? "")
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .trim();
+  (s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 
 /** Filtre client (identifiant) et recherche libre (code, désignation, client, nom de fichier, carton, machine). */
 export function filtrerTraces(
@@ -190,9 +187,14 @@ export function filtrerTraces(
   return lignes.filter((l) => {
     if (filtre.client && l.clientId !== filtre.client) return false;
     if (!q) return true;
-    return [l.numeroCommande, l.designation, l.clientNom, l.typeCarton, l.typeMachine, ...l.fichiers.map((f) => f.nom)].some(
-      (v) => normaliser(v).includes(q)
-    );
+    return [
+      l.numeroCommande,
+      l.designation,
+      l.clientNom,
+      l.typeCarton,
+      l.typeMachine,
+      ...l.fichiers.map((f) => f.nom),
+    ].some((v) => normaliser(v).includes(q));
   });
 }
 
@@ -204,7 +206,7 @@ export function trierTraces(lignes: readonly TraceCommande[]): TraceCommande[] {
     if (c !== 0) return c;
     // Homonymes : un client après l'autre (regroupement par identifiant)
     if (a.clientId !== b.clientId) return (a.clientId ?? 0) - (b.clientId ?? 0);
-    const d =new Date(b.dateCommande).getTime() - new Date(a.dateCommande).getTime();
+    const d = new Date(b.dateCommande).getTime() - new Date(a.dateCommande).getTime();
     return d !== 0 ? d : b.commandeId - a.commandeId;
   });
 }

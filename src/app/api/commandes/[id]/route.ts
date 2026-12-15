@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { lireCorps, route } from "@/lib/api";
 import { commandeUpdateSchema } from "@/lib/validations/commande";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { FinanceError, changerClient, recalculerCommandes } from "@/lib/finances";
 import { evaluerCredit, peutDeroger } from "@/lib/credit";
 import { positionCredit } from "@/lib/credit-serveur";

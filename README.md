@@ -46,8 +46,12 @@ Editez `.env` avec vos identifiants. Les valeurs par defaut fonctionnent pour un
 ### 4. Demarrer les services (PostgreSQL + MinIO)
 
 ```bash
-docker compose up -d
+docker compose up -d db minio
 ```
+
+Sur macOS, Next tourne en natif (etape 6) : c'est nettement plus rapide que dans un conteneur
+(pas de dossier partage ni de scrutation de fichiers). Pour tout lancer dans Docker a la place :
+`docker compose up -d`, en pensant a arreter le serveur natif (les deux utilisent le port 3000).
 
 ### 5. Base de donnees
 
@@ -190,6 +194,9 @@ npm run db:push      # Synchroniser sans migration (prototypage uniquement)
 npm run db:studio    # Prisma Studio (GUI)
 npm run db:seed      # Creer l'utilisateur admin
 ```
+
+En developpement, `npm run dev` utilise Turbopack. Si une page parait lente a s'afficher,
+`npx next dev -p 3000` (webpack) est plus rapide sur ce projet.
 
 ## Migrations de la base
 

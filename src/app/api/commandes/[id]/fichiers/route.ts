@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { lireFichier, lireFormulaire, route } from "@/lib/api";
 import { uploadFile, isConfigured } from "@/lib/storage";
-import { estTypeFichier, TYPES_FICHIER } from "@/lib/fichiers";
+import { estTypeFichier, TYPES_FICHIER, cleStockageCommande, nomSansExtension } from "@/lib/fichiers";
 import { refusFichierDepose } from "@/lib/validations/fichier";
 import { ROLES } from "@/lib/workflow";
 
@@ -31,7 +31,10 @@ export const GET = route<{ id: string }>(async ({ id }) => {
 });
 
 export const POST = route<{ id: string }>(async ({ req, id, session }) => {
-  const existing = await db.commande.findUnique({ where: { id } });
+  const existing = await db.commande.findUnique({
+    where: { id },
+    include: { client: { select: { id: true, nom: true, slugStockage: true } } },
+  });
   if (!existing) return NextResponse.json({ error: "Commande introuvable" }, { status: 404 });
 
   if (!isConfigured()) {
@@ -57,7 +60,21 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
 
   const buffer = Buffer.from(await file.arrayBuffer());
   const ext = file.name.split(".").pop() || "dat";
-  const key = `commandes/${id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const suffixe = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  // Arborescence MinIO : <client>/<AAAA-MM-JJ>/<commande>/<nom>-<suffixe>.<ext>
+  const key = cleStockageCommande(
+    {
+      commandeId: existing.id,
+      numeroCommande: existing.numeroCommande,
+      dateCommande: existing.dateCommande,
+      clientId: existing.clientId,
+      clientNom: existing.client?.nom,
+      clientSlug: existing.client?.slugStockage,
+    },
+    suffixe,
+    ext,
+    nomSansExtension(file.name)
+  );
 
   await uploadFile(buffer, key, file.type || "application/octet-stream", file.size);
 
@@ -73,10 +90,10 @@ export const POST = route<{ id: string }>(async ({ req, id, session }) => {
     },
   });
 
-  // Mark fichierRecu = true if this is the first file
+  // Premier fichier : fichier reçu ; un dossier encore sans nom prend celui du fichier
   await db.commande.update({
     where: { id },
-    data: { fichierRecu: true },
+    data: { fichierRecu: true, ...(existing.nomFichier.trim() ? {} : { nomFichier: nomSansExtension(file.name) }) },
   });
 
   return NextResponse.json(

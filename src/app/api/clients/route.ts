@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { ErreurApi, lireCorps, route } from "@/lib/api";
 import { peutDeroger } from "@/lib/credit";
 import { clientSchema } from "@/lib/validations/client";
+import { slugClient } from "@/lib/fichiers";
 
 export const GET = route(async () => {
   const clients = await db.client.findMany({
@@ -19,6 +20,7 @@ export const POST = route(async ({ req, droits }) => {
     throw new ErreurApi(403, "Plafond de créance et délai de paiement : réservés au gérant ou à l'administrateur");
   }
 
-  const client = await db.client.create({ data });
+  // Slug figé : le dossier MinIO du client ne changera pas s'il est renommé plus tard
+  const client = await db.client.create({ data: { ...data, slugStockage: slugClient(data.nom) } });
   return NextResponse.json({ id: client.id, message: "Client créé" }, { status: 201 });
 }, { roles: ["administration", "gerant", "finance"] });

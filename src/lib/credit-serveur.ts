@@ -1,7 +1,7 @@
 // CHIP7 — Crédit client, accès base : position d'un client et contrôle d'une action de la procédure.
 // Règles pures : src/lib/credit.ts.
 
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { DEVIS } from "./devis";
 import { whereDevisCourant } from "./devis-serveur";

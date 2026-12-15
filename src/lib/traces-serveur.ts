@@ -81,7 +81,8 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /**
  * Recommande rapide (cas A) : nouvelle commande « Reçue » pour le même client, caractéristiques
  * et tracés (TRACE_CLIENT, TRACE_CONVERTI → TRACE_CLIENT, FICHIER_MACHINE) repris de l'origine.
- * Copies MinIO avant la transaction (identifiant réservé à l'avance pour la clé), supprimées si elle échoue.
+ * Copies MinIO faites dans la transaction (identifiant et code réservés avant les copies pour la clé),
+ * supprimées si une copie ou la transaction échoue.
  */
 export async function recommander(
   origineId: number,
@@ -89,83 +90,102 @@ export async function recommander(
 ): Promise<{ id: number; numeroCommande: string }> {
   const origine = await db.commande.findUnique({
     where: { id: origineId },
-    include: { fichiers: { where: { type: { in: TYPES } }, orderBy: { createdAt: "asc" } } },
+    include: {
+      fichiers: { where: { type: { in: TYPES } }, orderBy: { createdAt: "asc" } },
+      client: { select: { nom: true, slugStockage: true } },
+    },
   });
   if (!origine) throw new ErreurApi(404, "Commande introuvable");
   if (origine.clientId === null) {
     throw new ErreurApi(409, "Cette commande n'a pas de client : rattachez-la à un client avant de la recommander");
   }
   if (!aUnTrace(origine.fichiers)) {
-    throw new ErreurApi(409, "Aucun tracé archivé (tracé client ou converti) : cette commande ne peut pas être recommandée");
+    throw new ErreurApi(
+      409,
+      "Aucun tracé archivé (tracé client ou converti) : cette commande ne peut pas être recommandée"
+    );
   }
   if (!isConfigured()) throw new ErreurApi(503, "Le stockage MinIO n'est pas configuré (MINIO_BUCKET manquant)");
 
-  // Identifiant réservé avant la transaction : les copies vont sous commandes/<nouvelId>/…
+  // Identifiant réservé avant la transaction : les copies vont sous <client>/<date>/<commande>/
   // (une valeur de séquence perdue en cas d'échec ne fait qu'un trou dans les identifiants internes)
   const [{ id: nouvelId }] = await db.$queryRaw<Array<{ id: number }>>`
     SELECT nextval(pg_get_serial_sequence('commandes', 'id'))::int AS id
   `;
 
+  const maintenant = new Date();
   const base = Date.now();
-  const copies = copiesPrevues(
-    origine.fichiers,
-    nouvelId,
-    (i) => `${base}-${i}-${Math.random().toString(36).slice(2, 8)}`
-  );
-
-  const faites: string[] = [];
-  try {
-    for (const c of copies) {
-      await copyFile(c.sourceKey, c.destKey);
-      faites.push(c.destKey);
-    }
-  } catch (e) {
-    await nettoyer(faites);
-    throw new ErreurApi(502, `Copie des tracés impossible dans le stockage : ${message(e)}`);
-  }
-
   const par = opts.par || null;
+  const faites: string[] = [];
+
   try {
-    return await db.$transaction(async (tx) => {
-      // Code commande attribué dans la transaction : non consommé si la création échoue
-      const numeroCommande = await prochainNumero("CMD", tx);
-      await tx.commande.create({
-        data: {
-          id: nouvelId,
-          numeroCommande,
-          ...donneesRecommande(origine, {
-            canalReception: opts.canalReception,
-            par,
-            maintenant: new Date(),
-            avecFichiers: copies.length > 0,
-          }),
-        },
-      });
-      if (copies.length > 0) {
-        await tx.commandeFichier.createMany({
-          data: copies.map((c) => ({
+    return await db.$transaction(
+      async (tx) => {
+        // Code attribué dans la transaction : il sert au dossier MinIO et n'est pas consommé si la création échoue
+        const numeroCommande = await prochainNumero("CMD", tx);
+        const copies = copiesPrevues(
+          origine.fichiers,
+          {
             commandeId: nouvelId,
-            nomOriginal: c.nomOriginal,
-            cleStockage: c.destKey,
-            taille: c.taille,
-            contentType: c.contentType,
-            type: c.type,
-            deposePar: par,
-          })),
+            numeroCommande,
+            dateCommande: maintenant,
+            clientId: origine.clientId,
+            clientNom: origine.client?.nom ?? null,
+            clientSlug: origine.client?.slugStockage ?? null,
+          },
+          (i) => `${base}-${i}-${Math.random().toString(36).slice(2, 8)}`
+        );
+
+        await tx.commande.create({
+          data: {
+            id: nouvelId,
+            numeroCommande,
+            ...donneesRecommande(origine, {
+              canalReception: opts.canalReception,
+              par,
+              maintenant,
+              avecFichiers: copies.length > 0,
+            }),
+          },
         });
-      }
-      await tx.historiqueStatut.create({
-        data: {
-          commandeId: nouvelId,
-          nouveauStatut: STATUTS.RECUE,
-          action: "recommande",
-          par,
-          commentaire: commentaireRecommande(origine.numeroCommande, opts.canalReception),
-        },
-      });
-      return { id: nouvelId, numeroCommande };
-    });
+
+        try {
+          for (const c of copies) {
+            await copyFile(c.sourceKey, c.destKey);
+            faites.push(c.destKey);
+          }
+        } catch (e) {
+          throw new ErreurApi(502, `Copie des tracés impossible dans le stockage : ${message(e)}`);
+        }
+
+        if (copies.length > 0) {
+          await tx.commandeFichier.createMany({
+            data: copies.map((c) => ({
+              commandeId: nouvelId,
+              nomOriginal: c.nomOriginal,
+              cleStockage: c.destKey,
+              taille: c.taille,
+              contentType: c.contentType,
+              type: c.type,
+              deposePar: par,
+            })),
+          });
+        }
+        await tx.historiqueStatut.create({
+          data: {
+            commandeId: nouvelId,
+            nouveauStatut: STATUTS.RECUE,
+            action: "recommande",
+            par,
+            commentaire: commentaireRecommande(origine.numeroCommande, opts.canalReception),
+          },
+        });
+        return { id: nouvelId, numeroCommande };
+      },
+      { timeout: 15000 }
+    );
   } catch (e) {
+    // Copies faites puis annulées (échec copie ou transaction)
     await nettoyer(faites);
     throw e;
   }

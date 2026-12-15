@@ -2,12 +2,13 @@
 // Exécuté une fois par `vitest --config vitest.recette.config.ts` (globalSetup).
 
 import { execSync } from "node:child_process";
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../../src/generated/prisma/client";
 import { BASE_RECETTE, urlMaintenance, urlRecette } from "./base";
 
 /** Exécute des commandes sur la base de maintenance (jamais sur `chip7`). */
 async function maintenance(url: string, sql: string[]) {
-  const admin = new PrismaClient({ datasourceUrl: urlMaintenance(url) });
+  const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: urlMaintenance(url) }) });
   try {
     for (const requete of sql) await admin.$executeRawUnsafe(requete);
   } finally {

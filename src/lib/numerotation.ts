@@ -1,4 +1,4 @@
-import { type Prisma } from "@prisma/client";
+import { type Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { numeroDevisDeCommande } from "./devis"; // chemin relatif : vitest ne résout pas l'alias @/
 

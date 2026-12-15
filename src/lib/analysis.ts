@@ -7,7 +7,7 @@
 // 5. Alertes & prévision du CA
 
 import { db } from "./db";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { encours } from "./finances";
 import type { AnalyseContext } from "@/types";
 import { STATUTS, STATUTS_DUS, STATUTS_NON_CLOTURES, STATUTS_SORTIS } from "./workflow";

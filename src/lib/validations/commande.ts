@@ -15,7 +15,7 @@ import {
 
 // Corps des routes d'écriture d'une commande : /api/commandes/[id] (PUT), …/actions, …/paiement.
 
-const NOM_FICHIER_OBLIGATOIRE = "Le nom du fichier est obligatoire";
+const NOM_FICHIER_INVALIDE = "Nom du fichier invalide";
 const ACTION_INCONNUE = "Action inconnue";
 
 const TYPES_ENTREE = ["TRACE_FOURNI", CAS_B] as const;
@@ -35,11 +35,8 @@ export const commandeUpdateSchema = objet({
       .positive("Client invalide")
       .optional()
   ),
-  nomFichier: z
-    .string({ invalid_type_error: NOM_FICHIER_OBLIGATOIRE })
-    .trim()
-    .min(1, NOM_FICHIER_OBLIGATOIRE)
-    .optional(),
+  // Vide accepté : un devis peut naître sans fichier
+  nomFichier: z.string({ invalid_type_error: NOM_FICHIER_INVALIDE }).trim().optional(),
   dateCommande: dateFacultative("Date de commande"),
   canalReception: texteOuNull("Canal de réception"),
   // "" / null : inchangé

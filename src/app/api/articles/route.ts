@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { ErreurApi, lireCorps, route } from "@/lib/api";
 import { articleCreationSchema } from "@/lib/validations/article";
 import { enregistrerComposition } from "@/lib/articles-composes-serveur";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 
 export const GET = route(async () => {
   const [articles, composants] = await Promise.all([

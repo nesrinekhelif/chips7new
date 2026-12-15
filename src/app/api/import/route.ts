@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { lireFichier, lireFormulaire, route } from "@/lib/api";
 import { estClasseurExcel, refusFichierImport } from "@/lib/validations/fichier";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { lireClasseur, type ImportLigne } from "@/lib/import-excel";
 import { lireCode, prochainNumero, reserverCode } from "@/lib/numerotation";
+import { slugClient } from "@/lib/fichiers";
 
 // L'import crée et met à jour des commandes, des clients et des versements en masse
 export const POST = route(async ({ req }) => {
@@ -85,7 +86,9 @@ export const POST = route(async ({ req }) => {
     const nomKey = ligne.nomClient.toUpperCase().trim();
     let clientId: number | null = refClients[nomKey] ?? null;
     if (clientId === null) {
-      const newClient = await db.client.create({ data: { nom: ligne.nomClient } });
+      const newClient = await db.client.create({
+        data: { nom: ligne.nomClient, slugStockage: slugClient(ligne.nomClient) },
+      });
       clientId = newClient.id;
       refClients[nomKey] = newClient.id;
       clientsCrees++;

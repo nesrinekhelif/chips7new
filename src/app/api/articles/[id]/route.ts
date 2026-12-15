@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { ErreurApi, lireCorps, route } from "@/lib/api";
 import { articleUpdateSchema } from "@/lib/validations/article";
 import { enregistrerComposition, recalculerComposesDe } from "@/lib/articles-composes-serveur";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 
 export const GET = route<{ id: string }>(async ({ id }) => {
   const article = await db.article.findUnique({

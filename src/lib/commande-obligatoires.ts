@@ -1,9 +1,10 @@
 // CHIP7 — Champs obligatoires à la création d'une commande (étape 1, réception).
+// Le nom du fichier n'en fait pas partie : un devis peut naître d'un appel, avant tout fichier ;
+// le tracé déposé est exigé plus loin par la procédure (workflow : « valider_trace »).
 // Pur : partagé par le formulaire « Nouvelle commande » (alerte) et l'API POST /api/commandes (400).
 
 export const CHAMPS_OBLIGATOIRES = [
   { cle: "clientId", label: "Client" },
-  { cle: "nomFichier", label: "Nom du fichier" },
   { cle: "dateCommande", label: "Date" },
   { cle: "canalReception", label: "Canal de réception" },
   { cle: "typeCarton", label: "Type carton" },
@@ -25,7 +26,6 @@ const avecVersement = (d: Donnees) => d.versement === true;
 const REGLES: Record<CleObligatoire, (v: unknown, d: Donnees) => boolean> = {
   // Toute commande appartient à un client (plafond de créance, balance, versements)
   clientId: (v) => v !== null && v !== undefined && v !== "" && Number.isInteger(Number(v)) && Number(v) > 0,
-  nomFichier: texte,
   dateCommande: (v) => texte(v) && !isNaN(new Date(String(v)).getTime()),
   canalReception: texte,
   typeCarton: texte,

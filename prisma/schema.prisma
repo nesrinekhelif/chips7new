@@ -4,13 +4,12 @@
 // + Devis, CRM, Finances (versements/avoirs), Business Analyse, Import Excel, Stock articles
 
 generator client {
-  provider      = "prisma-client-js"
-  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ─────────────────────────── Clients ───────────────────────────
@@ -18,6 +17,9 @@ datasource db {
 model Client {
   id              Int               @id @default(autoincrement())
   nom             String
+  // Segment MinIO figé à la création (slug du nom ; l'id est ajouté par lib/fichiers) :
+  // renommer un client ne déplace pas ses futurs fichiers dans un nouveau dossier.
+  slugStockage    String            @map("slug_stockage")
   personnel       String?
   localisation    String?
   telephone       String?

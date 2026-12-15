@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 
 // Convertit Decimal / BigInt (renvoyés par Prisma et $queryRaw) en nombres JSON.
 // NextResponse.json() plante sur un BigInt et envoie les Decimal en chaîne.

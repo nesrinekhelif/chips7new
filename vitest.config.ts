@@ -2,9 +2,13 @@
 // La recette de bout en bout (tests/recette, base temporaire) a sa propre configuration :
 // vitest.recette.config.ts, lancée par `npm run test:recette`.
 
+import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
+  resolve: {
+    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+  },
   test: {
     exclude: [...configDefaults.exclude, "tests/recette/**"],
     coverage: {

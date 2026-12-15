@@ -4,6 +4,7 @@ coverage
 sauvegardes
 public
 prisma/migrations
+src/generated
 package-lock.json
 tsconfig.tsbuildinfo
 next-env.d.ts

@@ -4,7 +4,7 @@
   "parser": "@typescript-eslint/parser",
   "plugins": ["@typescript-eslint"],
   "parserOptions": { "project": "./tsconfig.json" },
-  "ignorePatterns": ["node_modules/", ".next/", "coverage/", "next-env.d.ts", "sauvegardes/", "*.config.mjs", "*.config.js"],
+  "ignorePatterns": ["node_modules/", ".next/", "coverage/", "next-env.d.ts", "sauvegardes/", "src/generated/", "*.config.mjs", "*.config.js"],
   "rules": {
     "@typescript-eslint/consistent-type-imports": ["warn", { "prefer": "type-imports", "fixStyle": "inline-type-imports" }],
     "@typescript-eslint/no-floating-promises": "warn",

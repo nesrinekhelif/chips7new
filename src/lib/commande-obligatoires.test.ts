@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { champsManquants, messageManquants } from "./commande-obligatoires";
+import {
+  champsManquants,
+  messageManquants,
+} from "./commande-obligatoires";
 
 const complet = {
   clientId: 4,
@@ -21,7 +24,6 @@ describe("champsManquants", () => {
   it("liste tous les champs vides, dans l'ordre du formulaire", () => {
     expect(champsManquants({})).toEqual([
       "clientId",
-      "nomFichier",
       "dateCommande",
       "canalReception",
       "typeCarton",
@@ -94,5 +96,12 @@ describe("messageManquants", () => {
     expect(messageManquants(["dateCommande"])).toBe("Champ obligatoire : Date");
     expect(messageManquants(["clientId"])).toBe("Champ obligatoire : Client");
     expect(messageManquants(["typeMachine", "effetMiroir"])).toBe("Champs obligatoires : Type machine, Effet miroir");
+  });
+});
+
+describe("nom du fichier", () => {
+  it("n'est pas exigé à la création : un devis peut naître sans fichier", () => {
+    expect(champsManquants({ ...complet, nomFichier: "" })).toEqual([]);
+    expect(champsManquants({ ...complet, nomFichier: undefined })).toEqual([]);
   });
 });

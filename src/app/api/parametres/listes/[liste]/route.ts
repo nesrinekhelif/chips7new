@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { ErreurApi, lireCorps, route } from "@/lib/api";
 import { getParametres } from "@/lib/parametres";

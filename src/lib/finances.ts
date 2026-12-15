@@ -14,7 +14,7 @@
 // Une affectation n'est jamais supprimée : elle est « retirée » (retireLe).
 
 import { db } from "./db";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import type {
   SoldeClient,
   CreanceRow,

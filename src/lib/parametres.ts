@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma/client";
 import { db } from "./db"; // chemin relatif : vitest ne résout pas l'alias @/
 
 /** Paramètres de l'application (ligne unique id = 1), créée avec les valeurs par défaut si absente. */

@@ -43,7 +43,7 @@ const entetesSecurite = [
 const nextConfig = {
   output: "standalone",
   experimental: {
-    serverComponentsExternalPackages: ["@prisma/client", "bcryptjs", "exceljs"],
+    serverComponentsExternalPackages: ["@prisma/client", "@prisma/adapter-pg", "pg", "bcryptjs", "exceljs"],
   },
   async headers() {
     return [{ source: "/:path*", headers: entetesSecurite }];

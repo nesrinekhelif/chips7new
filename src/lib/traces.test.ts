@@ -43,6 +43,14 @@ describe("aUnTrace / typeDansRecommande", () => {
 });
 
 describe("copiesPrevues", () => {
+  const destination = {
+    commandeId: 99,
+    numeroCommande: "C99/2026",
+    dateCommande: "2026-12-13",
+    clientId: 4,
+    clientNom: "SARL Emballage",
+    clientSlug: "sarl-emballage",
+  };
   const sources = [
     fichier(1, "MODELE"),
     fichier(2, "TRACE_CONVERTI", { cleStockage: "commandes/3/200-x.DXF", nomOriginal: "boite.dxf" }),
@@ -52,18 +60,18 @@ describe("copiesPrevues", () => {
     fichier(6, "PREUVE_CONFIRMATION"),
   ];
 
-  it("ne copie que les tracés et fichiers machine, vers commandes/<nouvelId>/…", () => {
-    const copies = copiesPrevues(sources, 99, (i) => `s${i}`);
+  it("ne copie que les tracés et fichiers machine, vers <client>/<date>/<commande>/…", () => {
+    const copies = copiesPrevues(sources, destination, (i) => `s${i}`);
     expect(copies.map((c) => c.sourceId)).toEqual([2, 4, 5]);
     expect(copies.map((c) => c.destKey)).toEqual([
-      "commandes/99/s0.dxf",
-      "commandes/99/s1.cf2",
-      "commandes/99/s2.pdf",
+      "sarl-emballage-4/2026-12-13/c99-2026/boite-s0.dxf",
+      "sarl-emballage-4/2026-12-13/c99-2026/prog-s1.cf2",
+      "sarl-emballage-4/2026-12-13/c99-2026/f5-s2.pdf",
     ]);
   });
 
   it("reclasse TRACE_CONVERTI en TRACE_CLIENT et reprend nom, taille, type MIME", () => {
-    const [converti, machine, client] = copiesPrevues(sources, 99, (i) => `s${i}`);
+    const [converti, machine, client] = copiesPrevues(sources, destination, (i) => `s${i}`);
     expect(converti).toMatchObject({
       sourceKey: "commandes/3/200-x.DXF",
       nomOriginal: "boite.dxf",
@@ -76,7 +84,7 @@ describe("copiesPrevues", () => {
   });
 
   it("aucun fichier à copier : liste vide", () => {
-    expect(copiesPrevues([fichier(1, "AUTRE")], 5, () => "x")).toEqual([]);
+    expect(copiesPrevues([fichier(1, "AUTRE")], destination, () => "x")).toEqual([]);
   });
 });
 
@@ -112,7 +120,12 @@ describe("donneesRecommande", () => {
   const maintenant = new Date("2026-09-30T10:00:00Z");
 
   it("recopie les caractéristiques et pose statut Reçue, cas A, origine APP, lien d'origine", () => {
-    const d = donneesRecommande(origine, { canalReception: " WhatsApp ", par: "Samia", maintenant, avecFichiers: true });
+    const d = donneesRecommande(origine, {
+      canalReception: " WhatsApp ",
+      par: "Samia",
+      maintenant,
+      avecFichiers: true,
+    });
     expect(d).toEqual({
       clientId: 4,
       commandeOrigineId: 12,
@@ -181,8 +194,20 @@ describe("base de tracés", () => {
   const lignes = [
     ligne({ commandeId: 1, clientId: 2, clientNom: "Béta", dateCommande: "2026-02-01T00:00:00Z" }),
     ligne({ commandeId: 2, clientId: null, clientNom: null }),
-    ligne({ commandeId: 3, clientId: 1, clientNom: "alpha", dateCommande: "2026-01-01T00:00:00Z", designation: "Étui crème" }),
-    ligne({ commandeId: 4, clientId: 1, clientNom: "alpha", dateCommande: "2026-03-01T00:00:00Z", typeCarton: "Kraft" }),
+    ligne({
+      commandeId: 3,
+      clientId: 1,
+      clientNom: "alpha",
+      dateCommande: "2026-01-01T00:00:00Z",
+      designation: "Étui crème",
+    }),
+    ligne({
+      commandeId: 4,
+      clientId: 1,
+      clientNom: "alpha",
+      dateCommande: "2026-03-01T00:00:00Z",
+      typeCarton: "Kraft",
+    }),
     ligne({
       commandeId: 5,
       clientId: 2,

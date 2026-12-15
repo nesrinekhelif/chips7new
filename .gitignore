@@ -35,6 +35,7 @@ Thumbs.db
 
 # Prisma
 /prisma/migrations/dev.db*
+/src/generated/
 
 # TypeScript
 *.tsbuildinfo

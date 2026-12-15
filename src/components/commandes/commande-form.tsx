@@ -3,18 +3,13 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   ArrowLeft,
+  ChevronDown,
   Download,
   Eye,
   FileText,
@@ -54,13 +49,11 @@ interface FichierLocal {
   erreur?: string;
 }
 
-const selectClass =
-  "flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm";
+const selectClass = "flex h-11 w-full rounded-md border border-input bg-white px-3 text-sm";
 
 /** Champ du formulaire à mettre au premier plan pour chaque donnée obligatoire. */
 const ID_CHAMP: Record<CleObligatoire, string> = {
   clientId: "client",
-  nomFichier: "nomFichier",
   dateCommande: "date",
   canalReception: "canal",
   typeCarton: "typeCarton",
@@ -164,6 +157,7 @@ export function CommandeForm({
   const [saving, setSaving] = useState(false);
   // Après une première tentative d'envoi, les champs obligatoires encore vides restent signalés
   const [verifie, setVerifie] = useState(false);
+  const [champAFocus, setChampAFocus] = useState<CleObligatoire | null>(null);
   const [form, setForm] = useState<any>(
     () => commande?.initial ?? { ...FORM_VIDE, dateCommande: new Date().toISOString().split("T")[0] }
   );
@@ -172,11 +166,25 @@ export function CommandeForm({
   const invalide = (cle: CleObligatoire) => manquants.includes(cle);
   const rouge = (cle: CleObligatoire) => invalide(cle) && "border-destructive ring-1 ring-destructive";
 
+  useEffect(() => {
+    if (!champAFocus) return;
+    const id = ID_CHAMP[champAFocus];
+    const timer = window.setTimeout(() => {
+      const champ = document.getElementById(id);
+      champ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      champ?.focus({ preventScroll: true });
+      setChampAFocus(null);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [champAFocus]);
+
   // Création : un dossier naît comme devis, il ne devient commande qu'à l'acceptation du client
   const retour = edition ? `/app/commandes/${commande.id}` : "/app/devis";
 
   async function chargerClients(): Promise<ClientOption[]> {
-    const d = await fetch("/api/clients").then((r) => r.json()).catch(() => []);
+    const d = await fetch("/api/clients")
+      .then((r) => r.json())
+      .catch(() => []);
     const liste = Array.isArray(d) ? d : [];
     setClients(liste);
     return liste;
@@ -203,7 +211,9 @@ export function CommandeForm({
 
   // Modification : fichiers déjà déposés sur la commande (tracé, fichiers client), à télécharger
   const [apercu, setApercu] = useState<FichierApercu | null>(null);
-  const [deposes, setDeposes] = useState<{ id: number; nom_original: string; taille: number; type: string | null }[]>([]);
+  const [deposes, setDeposes] = useState<{ id: number; nom_original: string; taille: number; type: string | null }[]>(
+    []
+  );
   useEffect(() => {
     if (!commande) return;
     fetch(`/api/commandes/${commande.id}/fichiers`)
@@ -262,8 +272,7 @@ export function CommandeForm({
     else toast({ title: "Téléchargement impossible", description: data.error, variant: "error" });
   }
 
-  const update = (key: string, value: any) =>
-    setForm((f: any) => ({ ...f, [key]: value }));
+  const update = (key: string, value: any) => setForm((f: any) => ({ ...f, [key]: value }));
 
   // Longueur ou largeur modifiée : la surface est recalculée (elle reste modifiable à la main ensuite)
   const changerDimension = (key: "longueurMm" | "largeurMm", value: string) =>
@@ -307,7 +316,7 @@ export function CommandeForm({
       const connus = new Set(prev.map((f) => f.key));
       return [...prev, ...nouveaux.filter((f) => !connus.has(f.key))];
     });
-    // Nom de la commande = nom du premier fichier client s'il n'est pas encore saisi
+    // Nom de la commande = nom du premier fichier client s'il n'est pas encore renseigné
     setForm((f: any) => ({
       ...f,
       nomFichier: f.nomFichier || sansExtension(nouveaux[0].file.name),
@@ -316,17 +325,26 @@ export function CommandeForm({
   }
 
   function retirerFichier(key: string) {
-    setFichiers((prev) => {
-      const reste = prev.filter((f) => f.key !== key);
-      if (reste.length === 0 && !edition) update("fichierRecu", false);
-      return reste;
-    });
+    const retire = fichiers.find((f) => f.key === key);
+    const reste = fichiers.filter((f) => f.key !== key);
+    setFichiers(reste);
+    if (!edition) {
+      // Le nom saisi à la main est gardé ; seul celui repris du fichier retiré suit la liste
+      setForm((f: any) => ({
+        ...f,
+        fichierRecu: reste.length > 0,
+        nomFichier:
+          retire && f.nomFichier === sansExtension(retire.file.name)
+            ? reste.length > 0
+              ? sansExtension(reste[0].file.name)
+              : ""
+            : f.nomFichier,
+      }));
+    }
   }
 
   function setEtat(key: string, etat: UploadState, erreur?: string) {
-    setFichiers((prev) =>
-      prev.map((f) => (f.key === key ? { ...f, etat, erreur } : f))
-    );
+    setFichiers((prev) => prev.map((f) => (f.key === key ? { ...f, etat, erreur } : f)));
   }
 
   /** Dépose les fichiers client un par un sur la commande ; renvoie le nombre d'échecs. */
@@ -361,27 +379,9 @@ export function CommandeForm({
     e.preventDefault();
     const manque = champsManquants(form);
     if (manque.length > 0) {
+      // La barre d'action liste les champs manquants ; le premier prend le focus
       setVerifie(true);
-      // Une liste vide dans Paramètres empêche de choisir : le dire plutôt que de laisser chercher
-      const listes: [CleObligatoire, string[]][] = [
-        ["typeCarton", typesCarton],
-        ["typeMachine", typesMachine],
-        ["largeurContourMm", margesContour],
-      ];
-      const vides = listes.filter(([cle, v]) => manque.includes(cle) && v.length === 0).map(([cle]) => labelChamp(cle));
-      toast({
-        title: manque.length > 1 ? `${manque.length} champs obligatoires à remplir` : `${labelChamp(manque[0])} obligatoire`,
-        description: [
-          manque.map(labelChamp).join(", "),
-          vides.length ? `Liste vide dans Paramètres : ${vides.join(", ")}` : "",
-        ]
-          .filter(Boolean)
-          .join(" — "),
-        variant: "error",
-      });
-      const champ = document.getElementById(ID_CHAMP[manque[0]]);
-      champ?.scrollIntoView({ behavior: "smooth", block: "center" });
-      champ?.focus({ preventScroll: true });
+      setChampAFocus(manque[0]);
       return;
     }
     setSaving(true);
@@ -469,506 +469,381 @@ export function CommandeForm({
     router.push(`/app/devis/${result.id}`);
   }
 
+  // En modification, le versement n'est plus saisi ici : il n'est pas exigé
+  const restants = champsManquants(form).filter((c) => !edition || (c !== "versement" && c !== "verse"));
+  const libelleAction = edition
+    ? saving
+      ? "Enregistrement…"
+      : "Mettre à jour"
+    : saving
+      ? "Création…"
+      : "Créer le devis";
+
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
-      {/* Header */}
-      <div className={cn("flex items-center justify-between gap-4", onSaved && "justify-end")}>
-        {!onSaved && (
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" asChild>
-              <Link href={retour} aria-label={edition ? "Retour à la commande" : "Retour aux devis"}>
-                <ArrowLeft className="h-4 w-4" />
-              </Link>
-            </Button>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight">
-                {edition ? (
-                  <>
-                    Modifier la commande <span className="font-mono">{commande.numero}</span>
-                  </>
-                ) : (
-                  "Nouveau devis"
-                )}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {edition
-                  ? "Le statut avance par les actions de la procédure ; le montant vient du devis."
-                  : "Demande du client : son numéro est attribué à l'enregistrement ; le devis devient commande quand le client l'accepte."}
+      {!onSaved && (
+        <div className="flex items-center gap-3">
+          <Button variant="ghost" size="icon" asChild>
+            <Link href={retour} aria-label={edition ? "Retour à la commande" : "Retour aux devis"}>
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          </Button>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              {edition ? (
+                <>
+                  Modifier la commande <span className="font-mono">{commande.numero}</span>
+                </>
+              ) : (
+                "Nouveau devis"
+              )}
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              {edition
+                ? "Le statut avance par les actions de la procédure ; le montant vient du devis."
+                : "Numéro attribué à l'enregistrement ; les lignes du devis se saisissent juste après."}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Demande</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="client">Client *</Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => setNouveauClient("")}
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Nouveau client
+                </Button>
+              </div>
+              <div className={cn("rounded-md", invalide("clientId") && "ring-1 ring-destructive")}>
+                <ClientPicker
+                  id="client"
+                  clients={clients}
+                  value={form.clientId}
+                  onChange={choisirClient}
+                  onCreer={(nom) => setNouveauClient(nom)}
+                />
+              </div>
+              {invalide("clientId") && (
+                <p className="text-xs text-destructive">Obligatoire : toute commande est rattachée à un client</p>
+              )}
+              {credit && ["alerte", "depasse"].includes(jaugeCredit(credit).niveau) && (
+                <div className="rounded-md border p-3">
+                  <JaugeCredit position={credit} />
+                </div>
+              )}
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="nomFichier">Nom du fichier</Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => inputRef.current?.click()}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Déposer un fichier
+                </Button>
+              </div>
+              <Input
+                id="nomFichier"
+                value={form.nomFichier}
+                onChange={(e) => update("nomFichier", e.target.value)}
+                placeholder="ex. BOITE-PIZZA-33"
+              />
+              <p className="text-xs text-muted-foreground">
+                Facultatif pour un devis : repris du premier fichier déposé s&apos;il est vide.
               </p>
             </div>
           </div>
-        )}
-        <div className="flex gap-2">
-          {!onSaved && (
-            <Button variant="outline" asChild>
-              <Link href={retour}>Annuler</Link>
-            </Button>
-          )}
-          <Button type="submit" disabled={saving}>
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="date">Date *</Label>
+              <Input
+                id="date"
+                type="date"
+                value={form.dateCommande}
+                onChange={(e) => update("dateCommande", e.target.value)}
+                aria-invalid={invalide("dateCommande") || undefined}
+                className={cn(rouge("dateCommande"))}
+              />
+              <Obligatoire visible={invalide("dateCommande")} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="canal">Canal de réception *</Label>
+              <select
+                id="canal"
+                value={form.canalReception}
+                onChange={(e) => update("canalReception", e.target.value)}
+                aria-invalid={invalide("canalReception") || undefined}
+                className={cn(selectClass, rouge("canalReception"))}
+              >
+                <option value="">— Choisir —</option>
+                {/* Valeur historique hors liste : conservée */}
+                {form.canalReception && !CANAUX.includes(form.canalReception) && (
+                  <option value={form.canalReception}>{form.canalReception}</option>
+                )}
+                {CANAUX.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <Obligatoire visible={invalide("canalReception")} />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Caractéristiques techniques</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-2">
+              <Label htmlFor="typeCarton">Type carton *</Label>
+              <ListeSelect
+                id="typeCarton"
+                liste="types-carton"
+                valeurs={typesCarton}
+                value={form.typeCarton}
+                onChange={(v) => update("typeCarton", v)}
+                obligatoire
+                invalide={invalide("typeCarton")}
+              />
+              <Obligatoire visible={invalide("typeCarton")} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="typeMachine">Type machine *</Label>
+              <ListeSelect
+                id="typeMachine"
+                liste="types-machine"
+                valeurs={typesMachine}
+                value={form.typeMachine}
+                onChange={(v) => update("typeMachine", v)}
+                obligatoire
+                invalide={invalide("typeMachine")}
+              />
+              <Obligatoire visible={invalide("typeMachine")} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="margeContour">Marge contour *</Label>
+              <ListeSelect
+                id="margeContour"
+                liste="marges-contour"
+                valeurs={margesContour}
+                value={String(form.largeurContourMm ?? "")}
+                onChange={(v) => update("largeurContourMm", v)}
+                obligatoire
+                invalide={invalide("largeurContourMm")}
+              />
+              <Obligatoire visible={invalide("largeurContourMm")} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="effetMiroir">Effet miroir *</Label>
+              <select
+                id="effetMiroir"
+                value={form.effetMiroir === true ? "oui" : form.effetMiroir === false ? "non" : ""}
+                onChange={(e) => update("effetMiroir", e.target.value === "" ? null : e.target.value === "oui")}
+                aria-invalid={invalide("effetMiroir") || undefined}
+                className={cn(selectClass, rouge("effetMiroir"))}
+              >
+                <option value="">— Choisir —</option>
+                <option value="oui">Oui</option>
+                <option value="non">Non</option>
+              </select>
+              <Obligatoire visible={invalide("effetMiroir")} />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Versement</CardTitle>
+          <CardDescription>
             {edition
-              ? saving ? "Enregistrement…" : "Mettre à jour"
-              : saving ? "Création…" : "Créer le devis"}
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Formulaire */}
-        <div className="space-y-6 lg:col-span-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Client & commande</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="client">Client</Label>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 px-2 text-xs"
-                      onClick={() => setNouveauClient("")}
-                    >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      Nouveau client
-                    </Button>
-                  </div>
-                  <div className={cn("rounded-md", invalide("clientId") && "ring-1 ring-destructive")}>
-                    <ClientPicker
-                      id="client"
-                      clients={clients}
-                      value={form.clientId}
-                      onChange={choisirClient}
-                      onCreer={(nom) => setNouveauClient(nom)}
-                    />
-                  </div>
-                  {invalide("clientId") && (
-                    <p className="text-xs text-destructive">Obligatoire : toute commande est rattachée à un client</p>
-                  )}
-                  {credit && ["alerte", "depasse"].includes(jaugeCredit(credit).niveau) && (
-                    <div className="rounded-md border p-3">
-                      <JaugeCredit position={credit} />
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="nomFichier">Nom du fichier *</Label>
-                  <Input
-                    id="nomFichier"
-                    value={form.nomFichier}
-                    onChange={(e) => update("nomFichier", e.target.value)}
-                    placeholder="ex. FORME-123"
-                    aria-invalid={invalide("nomFichier") || undefined}
-                    className={cn(rouge("nomFichier"))}
-                  />
-                  <Obligatoire visible={invalide("nomFichier")} />
-                </div>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="space-y-2">
-                  <Label htmlFor="date">Date *</Label>
-                  <Input
-                    id="date"
-                    type="date"
-                    value={form.dateCommande}
-                    onChange={(e) => update("dateCommande", e.target.value)}
-                    aria-invalid={invalide("dateCommande") || undefined}
-                    className={cn(rouge("dateCommande"))}
-                  />
-                  <Obligatoire visible={invalide("dateCommande")} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="canal">Canal de réception *</Label>
-                  <select
-                    id="canal"
-                    value={form.canalReception}
-                    onChange={(e) => update("canalReception", e.target.value)}
-                    aria-invalid={invalide("canalReception") || undefined}
-                    className={cn(selectClass, rouge("canalReception"))}
-                  >
-                    <option value="">— Choisir —</option>
-                    {/* Valeur historique hors liste : conservée */}
-                    {form.canalReception && !CANAUX.includes(form.canalReception) && (
-                      <option value={form.canalReception}>{form.canalReception}</option>
-                    )}
-                    {CANAUX.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <Obligatoire visible={invalide("canalReception")} />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="delai">Délai enlèvement (j)</Label>
-                  <Input
-                    id="delai"
-                    type="number"
-                    min={0}
-                    value={form.delaiEnlevementJ}
-                    onChange={(e) => update("delaiEnlevementJ", Number(e.target.value))}
-                  />
-                </div>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-3">
-                <div className="space-y-2 sm:col-span-2">
-                  <Label htmlFor="typeEntree">Type d'entrée reçu</Label>
-                  <select
-                    id="typeEntree"
-                    value={form.typeEntree}
-                    onChange={(e) => update("typeEntree", e.target.value)}
-                    className={selectClass}
-                  >
-                    <option value="TRACE_FOURNI">Cas A — tracé fourni (CAO, vectoriel, PDF dimensionné)</option>
-                    <option value={CAS_B}>Cas B — modèle / dessin / échantillon à convertir en tracé</option>
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="quantite">Quantité</Label>
-                  <Input
-                    id="quantite"
-                    type="number"
-                    min={1}
-                    value={form.quantite}
-                    onChange={(e) => update("quantite", Number(e.target.value))}
-                  />
-                </div>
-              </div>
+              ? "Le versé découle des versements enregistrés (fiche client ou paiement de la commande)."
+              : "Argent reçu avec la demande, rattaché au dossier ; le reste à payer se calcule quand le devis est validé."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-3">
+          {edition ? (
+            <div className="space-y-2">
+              <Label htmlFor="verse">Versé (DA)</Label>
+              <Input id="verse" value={formatDA(Number(form.verse || 0))} disabled />
+            </div>
+          ) : (
+            <>
               <div className="space-y-2">
-                <Label htmlFor="observation">Observation</Label>
-                <textarea
-                  id="observation"
-                  value={form.observation}
-                  onChange={(e) => update("observation", e.target.value)}
-                  className="flex min-h-[60px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
-                  rows={2}
-                />
-              </div>
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.avecFacture}
-                  onChange={(e) => update("avecFacture", e.target.checked)}
-                  className="h-4 w-4 rounded border-input"
-                />
-                Avec facture (TVA) — décocher pour un paiement en espèces sans facture
-              </label>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Caractéristiques techniques</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="typeCarton">Type carton *</Label>
-                <ListeSelect
-                  id="typeCarton"
-                  liste="types-carton"
-                  valeurs={typesCarton}
-                  value={form.typeCarton}
-                  onChange={(v) => update("typeCarton", v)}
-                  obligatoire
-                  invalide={invalide("typeCarton")}
-                />
-                <Obligatoire visible={invalide("typeCarton")} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="typeMachine">Type machine *</Label>
-                <ListeSelect
-                  id="typeMachine"
-                  liste="types-machine"
-                  valeurs={typesMachine}
-                  value={form.typeMachine}
-                  onChange={(v) => update("typeMachine", v)}
-                  obligatoire
-                  invalide={invalide("typeMachine")}
-                />
-                <Obligatoire visible={invalide("typeMachine")} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="longueur">Longueur (mm)</Label>
-                <Input
-                  id="longueur"
-                  type="number"
-                  min={0}
-                  value={form.longueurMm}
-                  onChange={(e) => changerDimension("longueurMm", e.target.value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="largeur">Largeur (mm)</Label>
-                <Input
-                  id="largeur"
-                  type="number"
-                  min={0}
-                  value={form.largeurMm}
-                  onChange={(e) => changerDimension("largeurMm", e.target.value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="margeContour">Marge contour *</Label>
-                <ListeSelect
-                  id="margeContour"
-                  liste="marges-contour"
-                  valeurs={margesContour}
-                  value={String(form.largeurContourMm ?? "")}
-                  onChange={(v) => update("largeurContourMm", v)}
-                  obligatoire
-                  invalide={invalide("largeurContourMm")}
-                />
-                <Obligatoire visible={invalide("largeurContourMm")} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="effetMiroir">Effet miroir *</Label>
+                <Label htmlFor="versement">Le client a-t-il versé ? *</Label>
                 <select
-                  id="effetMiroir"
-                  value={form.effetMiroir === true ? "oui" : form.effetMiroir === false ? "non" : ""}
-                  onChange={(e) => update("effetMiroir", e.target.value === "" ? null : e.target.value === "oui")}
-                  aria-invalid={invalide("effetMiroir") || undefined}
-                  className={cn(selectClass, rouge("effetMiroir"))}
+                  id="versement"
+                  value={form.versement === true ? "oui" : form.versement === false ? "non" : ""}
+                  onChange={(e) => update("versement", e.target.value === "" ? null : e.target.value === "oui")}
+                  aria-invalid={invalide("versement") || undefined}
+                  className={cn(selectClass, rouge("versement"))}
                 >
                   <option value="">— Choisir —</option>
                   <option value="oui">Oui</option>
                   <option value="non">Non</option>
                 </select>
-                <Obligatoire visible={invalide("effetMiroir")} />
+                <Obligatoire visible={invalide("versement")} />
               </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Versement</CardTitle>
-              <CardDescription>
-                {edition
-                  ? "Le versé découle des versements enregistrés (fiche client ou paiement de la commande)."
-                  : "Argent reçu avec la commande. Il est rattaché à celle-ci ; le reste à payer se calcule quand le devis est validé."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-3">
-              {edition ? (
-                <div className="space-y-2">
-                  <Label htmlFor="verse">Versé (DA)</Label>
-                  <Input id="verse" value={formatDA(Number(form.verse || 0))} disabled />
-                </div>
-              ) : (
+              {form.versement === true && (
                 <>
                   <div className="space-y-2">
-                    <Label htmlFor="versement">Le client a-t-il versé ? *</Label>
-                    <select
-                      id="versement"
-                      value={form.versement === true ? "oui" : form.versement === false ? "non" : ""}
-                      onChange={(e) => update("versement", e.target.value === "" ? null : e.target.value === "oui")}
-                      aria-invalid={invalide("versement") || undefined}
-                      className={cn(selectClass, rouge("versement"))}
-                    >
-                      <option value="">— Choisir —</option>
-                      <option value="oui">Oui</option>
-                      <option value="non">Non</option>
-                    </select>
-                    <Obligatoire visible={invalide("versement")} />
+                    <Label htmlFor="verse">Montant versé (DA) *</Label>
+                    <Input
+                      id="verse"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      step="0.01"
+                      placeholder="ex. 15000"
+                      value={form.verse}
+                      onChange={(e) => update("verse", e.target.value)}
+                      aria-invalid={invalide("verse") || undefined}
+                      className={cn(rouge("verse"))}
+                    />
+                    {invalide("verse") && <p className="text-xs text-destructive">Montant supérieur à 0 obligatoire</p>}
                   </div>
-                  {form.versement === true && (
-                    <>
-                      <div className="space-y-2">
-                        <Label htmlFor="verse">Montant versé (DA) *</Label>
-                        <Input
-                          id="verse"
-                          type="number"
-                          inputMode="decimal"
-                          min={0}
-                          step="0.01"
-                          placeholder="ex. 15000"
-                          value={form.verse}
-                          onChange={(e) => update("verse", e.target.value)}
-                          aria-invalid={invalide("verse") || undefined}
-                          className={cn(rouge("verse"))}
-                        />
-                        {invalide("verse") && <p className="text-xs text-destructive">Montant supérieur à 0 obligatoire</p>}
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="modeVersement">Mode de paiement</Label>
-                        <select
-                          id="modeVersement"
-                          value={form.modeVersement}
-                          onChange={(e) => update("modeVersement", e.target.value)}
-                          className={selectClass}
-                        >
-                          {MODES.map((m) => (
-                            <option key={m} value={m}>
-                              {m}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      {!form.clientId && (
-                        <p className="text-xs text-muted-foreground sm:col-span-3">
-                          Choisissez le client en haut du formulaire : le versement lui est rattaché.
-                        </p>
-                      )}
-                    </>
+                  <div className="space-y-2">
+                    <Label htmlFor="modeVersement">Mode de paiement</Label>
+                    <select
+                      id="modeVersement"
+                      value={form.modeVersement}
+                      onChange={(e) => update("modeVersement", e.target.value)}
+                      className={selectClass}
+                    >
+                      {MODES.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {!form.clientId && (
+                    <p className="text-xs text-muted-foreground sm:col-span-3">
+                      Choisissez le client en haut du formulaire : le versement lui est rattaché.
+                    </p>
                   )}
                 </>
               )}
-            </CardContent>
-          </Card>
-        </div>
-
-        <div className="h-fit space-y-6 lg:sticky lg:top-6">
-          {/* Fichiers client */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <FileText className="h-5 w-5" />
-                Fichiers client
-              </CardTitle>
-              <CardDescription>
-                {edition
-                  ? "Ajoutés à la commande à l'enregistrement. Les fichiers déjà déposés se gèrent sur la fiche commande."
-                  : "Déposés sur la commande juste après sa création."}
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {listeDeposes(deposesClient)}
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => inputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    inputRef.current?.click();
-                  }
-                }}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  ajouterFichiers(e.dataTransfer.files);
-                }}
-                className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
-                  dragging
-                    ? "border-primary bg-primary/5"
-                    : "border-input hover:border-primary/60 hover:bg-muted/40"
-                }`}
-              >
-                <Upload className="h-6 w-6 text-muted-foreground" />
-                <p className="text-sm font-medium">Glissez les fichiers ici</p>
-                <p className="text-xs text-muted-foreground">ou cliquez pour parcourir</p>
-                <input
-                  ref={inputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    ajouterFichiers(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-              </div>
-
-              {fichiers.length > 0 && (
-                <ul className="space-y-2">
-                  {fichiers.map((f) => (
-                    <li key={f.key} className="flex items-center gap-3 rounded-md border p-2">
-                      <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium" title={f.file.name}>
-                          {f.file.name}
-                        </p>
-                        <p
-                          className={`text-xs ${
-                            f.etat === "erreur" ? "text-destructive" : "text-muted-foreground"
-                          }`}
-                        >
-                          {f.etat === "erreur"
-                            ? f.erreur || "Échec du dépôt"
-                            : formatBytes(f.file.size)}
-                        </p>
-                      </div>
-                      {apercuPossible(f.file.name) && (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-8"
-                          title="Ouvrir le visualiseur"
-                          onClick={() => setApercu({ local: f.file })}
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Aperçu
-                        </Button>
-                      )}
-                      {f.etat === "envoi" && (
-                        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                      )}
-                      {f.etat === "ok" && <CheckCircle2 className="h-4 w-4 text-green-600" />}
-                      {f.etat === "erreur" && <AlertCircle className="h-4 w-4 text-destructive" />}
-                      {f.etat !== "envoi" && f.etat !== "ok" && !saving && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8"
-                          onClick={() => retirerFichier(f.key)}
-                          aria-label={`Retirer ${f.file.name}`}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.fichierRecu}
-                  onChange={(e) => update("fichierRecu", e.target.checked)}
-                  className="h-4 w-4 rounded border-input"
-                />
-                Fichier reçu
-              </label>
-            </CardContent>
-          </Card>
-
-          {/* Fichiers de la société : tracé converti, fichier machine */}
-          {edition && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <FileText className="h-5 w-5" />
-                  Fichiers de la société
-                </CardTitle>
-                <CardDescription>Tracé converti et fichiers de production, déposés par l'équipe.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                {listeDeposes(deposesSociete) ?? (
-                  <p className="text-sm text-muted-foreground">Aucun tracé déposé pour cette commande.</p>
-                )}
-              </CardContent>
-            </Card>
+            </>
           )}
+          <div className="sm:col-span-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={form.avecFacture}
+                onChange={(e) => update("avecFacture", e.target.checked)}
+                className="h-4 w-4 rounded border-input"
+              />
+              Avec facture (TVA) — décocher pour un paiement en espèces sans facture
+            </label>
+          </div>
+        </CardContent>
+      </Card>
 
-          {/* Surface : reprise par les articles calculés à la surface dans le devis */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Surface</CardTitle>
-              <CardDescription>
-                Calculée depuis longueur × largeur, modifiable. Reprise comme quantité des articles « surface » du devis.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2">
+      {/* Facultatif : replié pour ne montrer d'emblée que les champs obligatoires */}
+      <details open={edition} className="group rounded-lg border bg-card text-card-foreground shadow-sm">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-lg px-6 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <span>
+            <span className="block text-lg font-semibold">Plus de détails</span>
+            <span className="block text-sm text-muted-foreground">
+              Quantité, délai, type d&apos;entrée ({form.typeEntree === CAS_B ? "Cas B" : "Cas A"}), observation,
+              dimensions
+            </span>
+          </span>
+          <ChevronDown
+            className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+            aria-hidden
+          />
+        </summary>
+        <div className="grid gap-4 px-6 pb-6">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="quantite">Quantité</Label>
+              <Input
+                id="quantite"
+                type="number"
+                min={1}
+                value={form.quantite}
+                onChange={(e) => update("quantite", Number(e.target.value))}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="delai">Délai enlèvement (j)</Label>
+              <Input
+                id="delai"
+                type="number"
+                min={0}
+                value={form.delaiEnlevementJ}
+                onChange={(e) => update("delaiEnlevementJ", Number(e.target.value))}
+              />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="typeEntree">Type d&apos;entrée reçu</Label>
+            <select
+              id="typeEntree"
+              value={form.typeEntree}
+              onChange={(e) => update("typeEntree", e.target.value)}
+              className={selectClass}
+            >
+              <option value="TRACE_FOURNI">Cas A — tracé fourni (CAO, vectoriel, PDF dimensionné)</option>
+              <option value={CAS_B}>Cas B — modèle / dessin / échantillon à convertir en tracé</option>
+            </select>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="observation">Observation</Label>
+            <textarea
+              id="observation"
+              value={form.observation}
+              onChange={(e) => update("observation", e.target.value)}
+              className="flex min-h-[60px] w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
+              rows={2}
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-2">
+              <Label htmlFor="longueur">Longueur (mm)</Label>
+              <Input
+                id="longueur"
+                type="number"
+                min={0}
+                value={form.longueurMm}
+                onChange={(e) => changerDimension("longueurMm", e.target.value)}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="largeur">Largeur (mm)</Label>
+              <Input
+                id="largeur"
+                type="number"
+                min={0}
+                value={form.largeurMm}
+                onChange={(e) => changerDimension("largeurMm", e.target.value)}
+              />
+            </div>
+            {/* Surface : reprise comme quantité des articles « surface » du devis */}
+            <div className="space-y-2">
               <Label htmlFor="surfaceM2">Surface (m²)</Label>
               <Input
                 id="surfaceM2"
@@ -977,17 +852,180 @@ export function CommandeForm({
                 step="0.0001"
                 value={form.surfaceM2}
                 onChange={(e) => update("surfaceM2", e.target.value)}
+                aria-describedby="surfaceAide"
               />
-              <p className="text-xs text-muted-foreground">
-                {Number(form.longueurMm) > 0 && Number(form.largeurMm) > 0
-                  ? `${form.longueurMm} × ${form.largeurMm} mm = ${(Number(form.longueurMm) * Number(form.largeurMm)).toLocaleString("fr-FR")} mm²`
-                  : "Saisissez la longueur et la largeur pour la calculer."}
+              <p id="surfaceAide" className="text-xs text-muted-foreground">
+                Calculée depuis longueur × largeur, modifiable. Quantité des articles « surface » du devis.
               </p>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Fichiers</CardTitle>
+          <CardDescription>
+            {edition
+              ? "Fichiers client ajoutés à l'enregistrement. Les fichiers déjà déposés se gèrent sur la fiche commande."
+              : "Facultatif : déposés sur le dossier juste après sa création, ou plus tard depuis sa fiche."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {listeDeposes(deposesClient)}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => inputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                inputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              ajouterFichiers(e.dataTransfer.files);
+            }}
+            className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed p-6 text-center transition-colors ${
+              dragging ? "border-primary bg-primary/5" : "border-input hover:border-primary/60 hover:bg-muted/40"
+            }`}
+          >
+            <Upload className="h-6 w-6 text-muted-foreground" />
+            <p className="text-sm font-medium">Glissez les fichiers du client ici</p>
+            <p className="text-xs text-muted-foreground">ou cliquez pour parcourir</p>
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                ajouterFichiers(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </div>
+
+          {fichiers.length > 0 && (
+            <ul className="space-y-2">
+              {fichiers.map((f) => (
+                <li key={f.key} className="flex items-center gap-3 rounded-md border p-2">
+                  <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium" title={f.file.name}>
+                      {f.file.name}
+                    </p>
+                    <p className={`text-xs ${f.etat === "erreur" ? "text-destructive" : "text-muted-foreground"}`}>
+                      {f.etat === "erreur" ? f.erreur || "Échec du dépôt" : formatBytes(f.file.size)}
+                    </p>
+                  </div>
+                  {apercuPossible(f.file.name) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8"
+                      title="Ouvrir le visualiseur"
+                      onClick={() => setApercu({ local: f.file })}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Aperçu
+                    </Button>
+                  )}
+                  {f.etat === "envoi" && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                  {f.etat === "ok" && <CheckCircle2 className="h-4 w-4 text-green-600" />}
+                  {f.etat === "erreur" && <AlertCircle className="h-4 w-4 text-destructive" />}
+                  {f.etat !== "envoi" && f.etat !== "ok" && !saving && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8"
+                      onClick={() => retirerFichier(f.key)}
+                      aria-label={`Retirer ${f.file.name}`}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={form.fichierRecu}
+              onChange={(e) => update("fichierRecu", e.target.checked)}
+              className="h-4 w-4 rounded border-input"
+            />
+            Fichier reçu
+          </label>
+
+          {/* Fichiers de la société : tracé converti, fichier machine */}
+          {edition && (
+            <div className="space-y-2 border-t pt-4">
+              <h3 className="text-sm font-medium">Fichiers de la société</h3>
+              {listeDeposes(deposesSociete) ?? (
+                <p className="text-sm text-muted-foreground">Aucun tracé déposé pour cette commande.</p>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Barre d'action : ce qui reste à remplir, toujours visible */}
+      <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 border-t bg-background/95 px-1 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+        <div role="status" aria-live="polite" className="min-w-0 flex-1 text-sm">
+          {restants.length === 0 ? (
+            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+              Champs obligatoires remplis.
+            </span>
+          ) : (
+            <span
+              className={cn(
+                "inline-flex flex-wrap items-center gap-x-1.5 gap-y-1",
+                verifie ? "text-destructive" : "text-muted-foreground"
+              )}
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span className="font-medium">
+                {restants.length > 1 ? `${restants.length} champs à remplir :` : "1 champ à remplir :"}
+              </span>
+              {restants.map((cle, i) => (
+                <span key={cle}>
+                  <button
+                    type="button"
+                    onClick={() => setChampAFocus(cle)}
+                    className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+                  >
+                    {labelChamp(cle)}
+                  </button>
+                  {i < restants.length - 1 ? "," : ""}
+                </span>
+              ))}
+            </span>
+          )}
+        </div>
+        <div className="flex gap-2">
+          {!onSaved && (
+            <Button variant="outline" asChild>
+              <Link href={retour}>Annuler</Link>
+            </Button>
+          )}
+          <Button type="submit" disabled={saving}>
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {libelleAction}
+          </Button>
         </div>
       </div>
-
       <ClientFormDialog
         open={nouveauClient !== null}
         client={null}

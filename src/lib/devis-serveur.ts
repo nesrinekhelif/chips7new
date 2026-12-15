@@ -1,4 +1,4 @@
-import type { Devis, DevisLigne, DevisLigneComposant, Prisma } from "@prisma/client";
+import type { Devis, DevisLigne, DevisLigneComposant, Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { DEVIS, devisModifiable, echeances, estDevisCourant, numeroDevis } from "./devis";
 import { getParametres } from "./parametres";

@@ -74,10 +74,9 @@ services:
       ADMIN_PASSWORD: admin123
       ADMIN_NAME: Gerant
       NODE_ENV: development
-      # Les dossiers Windows partagés ne signalent pas les modifications de fichiers :
-      # Next les détecte par scrutation
-      WATCHPACK_POLLING: "true"
-      CHOKIDAR_USEPOLLING: "true"
+      # macOS transmet les événements du système de fichiers : pas de scrutation (polling).
+      # Si le rechargement à chaud ne se déclenche plus, remettre WATCHPACK_POLLING=true
+      # et CHOKIDAR_USEPOLLING=true.
     ports:
       - "3000:3000"
 

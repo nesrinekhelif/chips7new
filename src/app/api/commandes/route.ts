@@ -5,7 +5,7 @@ import { jsonErreur, refusAcces } from "@/lib/api";
 import { getServerSession } from "next-auth";
 import { enregistrer } from "@/lib/finances";
 import { MODES } from "@/lib/modes";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { toPlain } from "@/lib/serialize";
 import { CAS_B, STATUTS } from "@/lib/workflow";
 import { prochainNumero } from "@/lib/numerotation";
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
     data: {
       clientId,
       numeroCommande: await prochainNumero("CMD", tx),
-      nomFichier: String(data.nomFichier).trim(),
+      nomFichier: String(data.nomFichier ?? "").trim(),
       dateCommande: new Date(data.dateCommande || new Date()),
       // Toute commande entre par l'étape 1 ; elle avance ensuite par les actions de la procédure
       statut: STATUTS.RECUE,

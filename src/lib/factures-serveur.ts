@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { ErreurApi } from "./api";
 import { DEVIS } from "./devis";

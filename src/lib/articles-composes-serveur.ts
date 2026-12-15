@@ -1,6 +1,6 @@
 // CHIP7 — Articles composés, côté serveur : enregistrement de la composition et recalcul des prix.
 
-import { Prisma } from "@prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { erreursComposition, prixCompose, type ComposantSaisi } from "./articles-composes";
 
 /** Remplace la composition de l'article et fixe son prix ; erreur 400 si la composition est invalide. */
