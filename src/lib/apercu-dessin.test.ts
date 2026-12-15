@@ -309,3 +309,128 @@ describe("lireDes (PICADOR)", () => {
     expect(d.longueurs[0].longueur).toBeCloseTo(50 + Math.PI * 10, 1);
   });
 });
+
+describe("construireDessin (entités directes)", () => {
+  const calques = { tables: { layer: { layers: { CACHE: { visible: false, color: 0xff0000 }, BLANC: { color: 0xffffff } } } } };
+  const dessiner = (entities: unknown[], blocks = {}) => construireDessin({ ...calques, entities, blocks });
+
+  it("ellipse, spline (calculée ou par ses points), solide, entité inconnue ou trop courte", () => {
+    const d = dessiner([
+      { type: "ELLIPSE", layer: "E", center: { x: 0, y: 0 }, majorAxisEndPoint: { x: 10, y: 0 }, axisRatio: 0.5 },
+      { type: "ELLIPSE", layer: "E", center: { x: 0, y: 0 }, majorAxisEndPoint: { x: 0, y: 10 }, startAngle: 1, endAngle: 0.5 },
+      {
+        type: "SPLINE",
+        controlPoints: [{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 0 }, { x: 30, y: 10 }],
+        knotValues: [0, 0, 0, 0, 1, 1, 1, 1],
+        degreeOfSplineCurve: 3,
+      },
+      { type: "SPLINE", controlPoints: [{ x: 0, y: 0 }, { x: 5, y: 5 }], fitPoints: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+      { type: "SPLINE" },
+      { type: "SOLID", points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] },
+      { type: "3DFACE" },
+      { type: "LINE", vertices: [{ x: 0, y: 0 }] },
+      { type: "POLYLINE", vertices: [{ x: 0, y: 0 }, { x: 0, y: 0, bulge: 1 }, { x: 0, y: 0 }, { x: 1, y: 1, faces: [1] }] },
+      { type: "HATCH" },
+    ]);
+    // 2 ellipses + spline calculée + spline par points + solide fermé + polyligne (arc de longueur nulle ignoré)
+    expect(d.traits).toHaveLength(6);
+    expect(d.traits[5].pts).toHaveLength(2);
+    expect(d.traits[0].pts.length).toBeGreaterThan(24);
+    expect(d.traits[4].pts).toHaveLength(4);
+    expect(d.limites.maxX).toBeCloseTo(30, 0);
+  });
+
+  it("calque masqué ignoré ; couleur propre, du bloc (DUBLOC) ou blanc rendu en noir", () => {
+    const blocs = { B: { entities: [{ type: "LINE", layer: "X", colorIndex: 0, vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }] } };
+    const d = dessiner(
+      [
+        { type: "LINE", layer: "CACHE", vertices: [{ x: 0, y: 0 }, { x: 9, y: 9 }] },
+        { type: "LINE", layer: "BLANC", vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }] },
+        { type: "LINE", color: 0x00ff00, colorIndex: 3, vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }] },
+        { type: "INSERT", name: "B", color: 0x0000ff, colorIndex: 5, position: { x: 0, y: 0 } },
+        { type: "INSERT", name: "ABSENT", position: { x: 0, y: 0 } },
+      ],
+      blocs
+    );
+    expect(d.traits.map((t) => [t.couleur, t.calque])).toEqual([
+      ["#000000", "BLANC"],
+      ["#00ff00", "0"],
+      ["#0000ff", "X"],
+    ]);
+  });
+
+  it("bloc en grille, avec miroir (extrusion négative) et rotation", () => {
+    const blocs = { P: { position: { x: 0, y: 0 }, entities: [{ type: "LINE", vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }] }] } };
+    const d = dessiner(
+      [
+        { type: "INSERT", name: "P", position: { x: 0, y: 0 }, columnCount: 2, rowCount: 2, columnSpacing: 10, rowSpacing: 20, extrusionDirectionZ: -1 },
+        { type: "INSERT", name: "P", position: { x: 100, y: 0 }, rotation: 90, extrusionDirection: { z: 1 } },
+      ],
+      blocs
+    );
+    expect(d.traits).toHaveLength(5);
+    expect(d.limites.minX).toBeCloseTo(-11);
+    expect(d.traits[4].pts[1][1]).toBeCloseTo(1);
+  });
+
+  it("textes : codes MTEXT retirés, textes vides ignorés ; encombrement des textes seuls", () => {
+    const d = dessiner([
+      { type: "MTEXT", position: { x: 5, y: 7 }, text: "{\\fArial;REF}\\PA", height: 4, rotation: 30 },
+      { type: "TEXT", startPoint: { x: 50, y: 70 }, text: "B" },
+      { type: "TEXT", startPoint: { x: 0, y: 0 }, text: "   " },
+      { type: "TEXT", text: "sans position" },
+    ]);
+    expect(d.traits).toHaveLength(0);
+    expect(d.textes.map((t) => [t.texte, t.hauteur, t.rotation])).toEqual([
+      ["REF A", 4, 30],
+      ["B", 2.5, 0],
+    ]);
+    expect(d.limites.maxX).toBeCloseTo(50);
+  });
+
+  it("dessin vide", () => {
+    expect(construireDessin(null).traits).toEqual([]);
+  });
+});
+
+describe("vignetteDwg (PNG et recherche de la sentinelle)", () => {
+  const sentinelle = [0x1f, 0x25, 0x6d, 0x07, 0xd4, 0x36, 0x28, 0x28, 0x9d, 0x57, 0xca, 0x3f, 0x9d, 0x44, 0x10, 0x2b];
+  function dwg(images: [code: number, contenu: Uint8Array][], adresseEnTete: number): ArrayBuffer {
+    const adresse = 0x40;
+    let debut = adresse + 21 + 9 * images.length;
+    const octets = new Uint8Array(debut + images.reduce((s, [, c]) => s + c.length, 0));
+    const vue = new DataView(octets.buffer);
+    octets.set([...Buffer.from("AC1018")]);
+    vue.setUint32(0x0d, adresseEnTete, true);
+    octets.set(sentinelle, adresse);
+    octets[adresse + 20] = images.length;
+    images.forEach(([code, contenu], i) => {
+      const p = adresse + 21 + 9 * i;
+      octets[p] = code;
+      vue.setUint32(p + 1, debut, true);
+      vue.setUint32(p + 5, contenu.length, true);
+      octets.set(contenu, debut);
+      debut += contenu.length;
+    });
+    return octets.buffer;
+  }
+
+  it("préfère le PNG et retrouve la sentinelle si l'adresse de l'en-tête est fausse", () => {
+    const image = vignetteDwg(dwg([[2, new Uint8Array(40)], [6, new Uint8Array([0x89, 0x50, 0x4e, 0x47])]], 0));
+    expect(image?.type).toBe("image/png");
+    expect(image?.size).toBe(4);
+  });
+
+  it("BMP 8 bits sans nombre de couleurs : palette de 256 dans le décalage des pixels", async () => {
+    const dib = new Uint8Array(40);
+    new DataView(dib.buffer).setUint32(0, 40, true);
+    new DataView(dib.buffer).setUint16(14, 8, true);
+    const image = vignetteDwg(dwg([[2, dib], [3, new Uint8Array(0)]], 0x40));
+    const entete = new DataView(await image!.arrayBuffer());
+    expect(entete.getUint32(10, true)).toBe(14 + 40 + 256 * 4);
+  });
+
+  it("aucune image exploitable : null", () => {
+    expect(vignetteDwg(dwg([[9, new Uint8Array(4)]], 0x40))).toBeNull();
+  });
+});
